@@ -77,9 +77,16 @@ async function telegramWebhook(request, env) {
   const update = await readJson(request);
   if (!Number.isSafeInteger(update.update_id)) return json({ error: "Invalid Telegram update" }, 400);
   const now = new Date().toISOString();
-  await env.DB.prepare("INSERT OR IGNORE INTO telegram_updates (update_id, received_at, result_code) VALUES (?, ?, 'processing')").bind(update.update_id, now).run();
-  const state = await env.DB.prepare("SELECT result_code FROM telegram_updates WHERE update_id = ?").bind(update.update_id).first();
-  if (state?.result_code === "processed") return json({ ok: true, duplicate: true });
+  const inserted = await env.DB.prepare("INSERT OR IGNORE INTO telegram_updates (update_id, received_at, result_code) VALUES (?, ?, 'processing')").bind(update.update_id, now).run();
+  if (!inserted.meta?.changes) {
+    const state = await env.DB.prepare("SELECT result_code, received_at FROM telegram_updates WHERE update_id = ?").bind(update.update_id).first();
+    const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString();
+    const canRecover = state?.result_code === "retry" || (state?.result_code === "processing" && state.received_at < staleBefore);
+    if (!canRecover) return json({ ok: true, duplicate: true });
+    const claimed = await env.DB.prepare("UPDATE telegram_updates SET received_at = ?, result_code = 'processing' WHERE update_id = ? AND result_code = ? AND received_at = ?")
+      .bind(now, update.update_id, state.result_code, state.received_at).run();
+    if (!claimed.meta?.changes) return json({ ok: true, duplicate: true });
+  }
   try {
     const message = update.message;
     const chatId = String(message?.chat?.id ?? "");
@@ -368,7 +375,7 @@ async function correctNote(request, url, env) {
   if (typeof body.content !== "string" || !body.content.trim() || body.content.length > MAX_NOTE_CHARS) return json({ error: "content must be a non-empty string within the note size limit" }, 400);
   const table = await locateNote(env, id);
   if (!table) return json({ error: "Note not found" }, 404);
-  const old = await env.DB.prepare(`SELECT id, path, title, content, content_hash FROM ${table} WHERE id = ? AND deleted_at IS NULL`).bind(id).first();
+  const old = await env.DB.prepare(`SELECT id, path, title, content, content_hash, ai_allowed, review_state FROM ${table} WHERE id = ? AND deleted_at IS NULL`).bind(id).first();
   const contentHash = await sha256(body.content);
   if (old.content_hash === contentHash) return json({ ok: true, unchanged: true, id });
   const now = new Date().toISOString();
@@ -382,18 +389,20 @@ async function correctNote(request, url, env) {
   }
   const inspected = inspectWholeContent(body.content, env);
   const credential = inspected.credentials;
-  const aiAllowed = credential ? 0 : undefined;
+  let aiAllowed = old.ai_allowed;
+  if (credential) aiAllowed = 0;
+  else if (table === "telegram_notes" && old.review_state === "blocked_credentials") aiAllowed = 1;
   const reviewState = credential ? "blocked_credentials" : "ready";
   const tags = JSON.stringify(extractTags(body.content, table === "notes" ? undefined : []));
   if (aiAllowed === 0) {
-    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, ai_allowed = 0, sensitivity = ?, review_state = ?, organization_failures = 0, next_retry_at = NULL WHERE id = ?`)
-      .bind(title, body.content, contentHash, now, tags, credential ? "credentials" : "pending-confirmation", reviewState, id).run();
+    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, ai_allowed = 0, sensitivity = COALESCE(?, sensitivity), review_state = ?, organization_failures = 0, next_retry_at = NULL WHERE id = ?`)
+      .bind(title, body.content, contentHash, now, tags, credential ? "credentials" : null, reviewState, id).run();
   } else {
-    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, review_state = 'ready', organization_failures = 0, next_retry_at = NULL WHERE id = ?`)
-      .bind(title, body.content, contentHash, now, tags, id).run();
+    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, ai_allowed = ?, review_state = 'ready', organization_failures = 0, next_retry_at = NULL WHERE id = ?`)
+      .bind(title, body.content, contentHash, now, tags, aiAllowed, id).run();
   }
   await env.DB.prepare("DELETE FROM note_relations WHERE source_note_id = ? OR target_note_id = ?").bind(id, id).run();
-  return json({ ok: true, id, contentHash, reviewState, aiAllowed: aiAllowed === 0 ? false : undefined });
+  return json({ ok: true, id, contentHash, reviewState, aiAllowed: Boolean(aiAllowed) });
 }
 
 async function buildAiPreview(body, env) {

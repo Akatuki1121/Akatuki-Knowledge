@@ -17,6 +17,16 @@ test('Telegram webhook requires its secret header before reading updates', async
   assert.equal(response.status, 401);
 });
 
+test('Telegram webhook skips an update another request is currently processing', async () => {
+  const db = { prepare() { return { bind() { return this; }, async run() { return { meta: { changes: 0 } }; }, async first() { return { result_code: 'processing', received_at: new Date().toISOString() }; } }; } };
+  const response = await worker.fetch(new Request('https://example.test/telegram/webhook', {
+    method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'correct', 'content-type': 'application/json' },
+    body: JSON.stringify({ update_id: 7 })
+  }), { TELEGRAM_WEBHOOK_SECRET: 'correct', TELEGRAM_ALLOWED_CHAT_ID: '123', DB: db });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).duplicate, true);
+});
+
 test('Telegram sensitive notes do not require a confirmation phrase', async () => {
   const db = { prepare() { return { bind() { return this; }, async first() { return { review_state: 'ready' }; }, async run() { return { meta: { changes: 1 } }; } }; } };
   const response = await worker.fetch(new Request('https://example.test/api/notes/tg%3A123%3A4/ai-permission', {
@@ -25,6 +35,27 @@ test('Telegram sensitive notes do not require a confirmation phrase', async () =
   }), { API_TOKEN: 'token', DB: db });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).aiAllowed, true);
+});
+
+test('correcting a Telegram note to remove credentials restores its default AI eligibility', async () => {
+  const updates = [];
+  const db = { prepare(sql) { let params = []; return {
+    bind(...args) { params = args; return this; },
+    async first() {
+      if (sql.includes('SELECT id FROM telegram_notes')) return { id: 'tg:123:4' };
+      if (sql.includes('SELECT id, path, title, content, content_hash, ai_allowed, review_state')) return { id: 'tg:123:4', title: 'test', content: 'API_KEY=badsecret123456789', content_hash: 'old', ai_allowed: 0, review_state: 'blocked_credentials' };
+      return null;
+    },
+    async run() { updates.push({ sql, params }); return { meta: { changes: 1 } }; }
+  }; } };
+  const response = await worker.fetch(new Request('https://example.test/api/notes/tg%3A123%3A4/correction', {
+    method: 'POST', headers: { authorization: 'Bearer token', 'content-type': 'application/json' },
+    body: JSON.stringify({ content: '会議の予定を記録します。' })
+  }), { API_TOKEN: 'token', DB: db });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).aiAllowed, true);
+  const update = updates.find((item) => item.sql.includes("SET title = ?") && item.sql.includes("ai_allowed = ?"));
+  assert.equal(update.params.at(-2), 1);
 });
 
 test('Telegram and retry schema keeps Telegram IDs separate from file paths', async () => {

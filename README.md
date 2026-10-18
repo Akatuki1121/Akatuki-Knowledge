@@ -5,8 +5,9 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 ## 実装状況
 
 - ローカルのソース・テスト・ビルド構成：実装済み
-- Cloudflare D1 `Akatuki-knowledge`：作成済み。テーブルと索引の存在を確認済み
-- 専用Worker：未デプロイ
+- Cloudflare D1 `Akatuki-knowledge`：作成済み。リモートはマイグレーション `0001`・`0002` 適用済み、`0003`・`0004` 未適用
+- 専用Worker：旧バージョンがデプロイ済み。2026-10-17 16:48 UTCのSecret Change版が稼働中で、このリポジトリの最新版は未デプロイ
+- Cloudflare Secrets：`API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN` を確認。`TELEGRAM_WEBHOOK_SECRET` と `TELEGRAM_ALLOWED_CHAT_ID` は未設定
 - 実環境でのAPI接続・同期・AI送信：未検証
 - 既存のYAOS Worker：変更していません
 
@@ -38,11 +39,11 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 
 1. ObsidianノートのAI送信許可は初期状態でOFFです。TelegramノートはONで登録し、機微語では保留しません。認証情報を含むノートは常にブロックです。
 2. 質問に関連するノートから必要な抜粋だけを使い、ノートのタイトルとパスは原則送信しません。
-3. 病歴・金融・住所などの語では自動整理を保留しません。メール・電話・郵便番号・IP・URLクエリと設定済みブロックリスト語を置換します。実際の認証情報らしい値を含むノートは送信しません。
+3. 病歴・金融・住所などの語では自動整理を保留しません。メール・電話・郵便番号・IP・URLクエリと `PRIVACY_BLOCKLIST` に設定した語を置換します。`PRIVACY_BLOCKLIST` は初期設定では空です。実際の認証情報らしい値を含むノートは送信しません。
 4. 質問や送信候補のノートに実際の認証情報が検出された場合、質問に認証情報が含まれていればリクエストを拒否し、ノート内で検出された場合はそのノートを送信候補から除外します。認証情報の説明文や単語だけでは拒否しません。
 5. 検出した認証情報はプレビュー・派生プロンプトでも伏せます。パターン検出は完全ではなく、すべての秘密情報を検出できる保証はありません。
 6. メールアドレス等の検出・置換は匿名化を保証しません。送信内容を必ず確認してから、明示的に送信します。
-7. Gemini APIのデータ取扱条件・モデル名・利用枠は利用前にGoogle側の最新情報で確認してください。未確認の状態で、機密性の高い情報を送信しないでください。
+7. このシステムは、認証情報を除去・拒否したうえで、AI送信が許可されたノートの個人情報や機微情報をGeminiへ自動送信します。Gemini無料枠の入力はGoogleの製品改善に使われる場合があります。利用者がGoogleのデータ取扱条件を確認したうえで運用してください。
 
 ## 必要なもの
 
@@ -50,11 +51,11 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 - Cloudflareアカウント
 - Gemini APIキー（AI機能を使う場合のみ）
 
-CloudflareはFreeプラン前提で進め、デプロイ時に有料プランへの変更やカード登録は行いません。アカウントの請求状態はAPIから確認できていないため、Freeであることを確認済みとは扱いません。GeminiはAPIキー未設定のままにし、同期・検索を先に検証します。
+CloudflareはFreeプラン前提で進め、有料プランへの変更やカード登録は行いません。アカウントの請求プランは未確認です。Gemini APIキーはCloudflare Secretに存在しますが、API呼び出しは未検証です。
 
 2026-10-18に確認した公式情報では、D1 Freeには1日500万行読み取り・10万行書き込み・合計5 GBの枠があり、日次上限を超えるとクエリが失敗します。検索は現状 `LIKE` 全行走査なので、データ量が増えたら索引方式を見直してください。[D1料金と上限](https://developers.cloudflare.com/d1/platform/pricing/)
 
-設定中の `gemini-3.6-flash` は現行モデルで、Standard無料枠の入力・出力単価は無料ですが、プロジェクトごとの利用上限は別途確認が必要です。Gemini無料枠では入力がGoogleの製品改善に使われると記載されています。個人情報を含むノートも送信する設定です。利用前にGoogleのデータ取扱条件を確認してください。[Geminiモデル一覧](https://ai.google.dev/gemini-api/docs/models)、[Gemini料金とデータ利用](https://ai.google.dev/gemini-api/docs/pricing)
+設定中の `gemini-3.6-flash` は公式の安定モデル一覧にあり、Free Tierの入出力単価は無料です。プロジェクトごとの利用上限は別途確認が必要です。Gemini無料枠では入力がGoogleの製品改善に使われると記載されています。利用者は個人情報を送信する方針を踏まえてGoogleのデータ取扱条件を確認してください。[Geminiモデル一覧](https://ai.google.dev/gemini-api/docs/models)、[Gemini料金とデータ利用](https://ai.google.dev/gemini-api/docs/pricing)
 
 ## ローカルでテスト・ビルド
 
@@ -94,11 +95,13 @@ npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put TELEGRAM_BOT_TOKEN
 npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 npx wrangler secret put TELEGRAM_ALLOWED_CHAT_ID
+# 任意。送信前に伏せたい追加の語をカンマ区切りで設定
+npx wrangler secret put PRIVACY_BLOCKLIST
 ```
 
 Telegram Bot APIの `setWebhook` でWebhook URLを `https://<Workerのホスト>/telegram/webhook`、`secret_token` を `TELEGRAM_WEBHOOK_SECRET` と同じ値に設定します。Webhookは指定した単一チャットIDだけを処理します。画像・音声・添付ファイルは対象外です。
 
-AIを使わない間は `GEMINI_API_KEY` を設定しなくて構いません。専用WorkerはFreeプラン前提で扱い、有料プランへの変更やカード登録は行いません。Gemini APIキーは未設定のままにし、同期・検索の実環境検証を先に進めます。請求状態は未確認であり、Freeであることを確認済みとは表現しません。
+AIを使わない間は `GEMINI_API_KEY` を設定しなくて構いません。専用WorkerはFreeプラン前提で扱い、有料プランへの変更やカード登録は行いません。現時点でGemini APIキーSecretは存在しますが、API呼び出しは未検証です。請求状態は未確認であり、Freeであることを確認済みとは表現しません。
 
 ## Obsidianから同期
 
