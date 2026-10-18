@@ -4,7 +4,7 @@
 
 ## 1. 目的と範囲
 
-Obsidianを原本として保持し、個人用の別サービスからMarkdownメモの同期・検索・質問・整理・履歴参照を行う。実装はこのリポジトリで管理し、外部プロジェクトは設計上の参考としてのみ扱う。外部プロジェクトの本体を同梱・デプロイしない。添付ファイルは対象外。既存のYAOS Workerや同期設定は変更しない。
+Cloudflare D1を知識データの正本として保持し、ObsidianとはMarkdownを双方向同期して、検索・質問・整理・履歴参照を行う。実装はこのリポジトリで管理する。添付ファイルは対象外。YAOSはWindowsとiPhone間のVault同期に使い、D1の変更通知や認証には流用しない。
 
 ### 優先順位
 
@@ -16,11 +16,12 @@ Obsidianを原本として保持し、個人用の別サービスからMarkdown�
 
 ## 2. 構成
 
-- **Obsidian Vault**：原本。Markdownだけを同期する。
-- **ローカル同期スクリプト**：ファイル変更をWorker APIへ送る。リモート削除は行わない。
-- **Telegram Bot**：許可済みチャットからテキストを受け取り、パスを持たない独立IDで保存する。
+- **D1 `Akatuki-knowledge`**：知識データの正本。ObsidianとTelegramから受け取った本文と履歴を保持する。
+- **Obsidian Vault**：Markdownで閲覧・編集・持ち出しする。Markdownだけを同期する。
+- **ローカル同期スクリプト**：Windows Vaultの変更をWorkerへ送り、Telegramを含むWorkerノートをMarkdownでVaultへ書き出す。競合は両方の内容を残し、削除は伝播しない。
+- **YAOS**：Windows上の既存YAOSプラグインで、同じVaultをWindowsとiPhone間で同期する。D1との直接通信やYAOS Workerの変更は行わない。構成上のデータ経路は D1 ↔ ローカル同期スクリプト ↔ Windows Vault ↔ YAOS ↔ iPhone Vault。
+- **Telegram Bot**：許可済みチャットで会話応答を行い、自然な会話から持続的な知識を判断して記録する。`/save` による明示保存にも対応する。ノートはパスを持たない独立IDで管理し、「ここまでに出た知識まとめて」で会話の要点を保存、「○○再整理して」で対象ノートを再整理する。
 - **Cloudflare Worker**：認証、同期、検索、質問UI/API、AI送信前の検査を担当する。
-- **D1 `Akatuki-knowledge`**：原文、更新履歴、タグ、要約、AI許可状態、送信監査情報を保持する。
 - **Gemini API**：AI送信が許可されたノートから作成した、検査済みの最小限の文章を受け取る。
 
 ## 3. 画面とAPI
@@ -31,17 +32,17 @@ Obsidianを原本として保持し、個人用の別サービスからMarkdown�
 - 質問：関連ノートの抜粋を根拠に回答し、出典ノートを表示する。
 - AI送信管理：ノート単位の許可、送信候補のプレビュー、検出結果、送信可否を表示する。
 - 整理：許可済みノートの要約・タグ等を作成する。原文を上書きしない。
-- 同期：追加・更新・変更なし・スキップの結果を返す。削除同期はしない。
+- 同期：D1とWindows上のObsidian Markdownを双方向同期する。競合時は双方を保持し、削除同期はしない。YAOSはPCとiPhoneのVaultファイル同期に使う。Knowledge Worker APIトークンとYAOSチケットは別用途で、相互に流用しない。
 
-APIトークンは画面のメモリ内だけで扱い、`localStorage` やCookieに保存しない。APIキーはWorker Secretに置き、クライアントへ返さない。現在の画面認証は `API_TOKEN` の手入力方式であり、YAOSとの自動認証連携は未実装。YAOSの既存チケットは `aud: "yaos-ws"`（WebSocket用）を持つため、Knowledge WorkerのAPI認証にそのまま流用しない。YAOSを変更しない条件を守る場合は、専用Worker側だけで完結する認証方式を使う必要がある。公開URLで使う場合、長いランダムトークンだけを十分なインターネット公開認証と見なさず、Cloudflare Access等を検討する。
+APIトークンは画面のメモリ内だけで扱い、`localStorage` やCookieに保存しない。APIキーはWorker Secretに置き、クライアントへ返さない。ローカル双方向同期スクリプトは `API_TOKEN` を使用する。YAOSの既存チケットは `aud: "yaos-ws"`（WebSocket用）で、Knowledge Worker APIの認証には流用しない。
 
 ## 4. AI送信ポリシー
 
 ### ノートの許可
 
-- Obsidianノートの `ai_allowed` 初期値は `0`。Telegramノートは `1` で登録し、認証情報はブロックする。TelegramのAI整理は受信後すぐに試行する。
+- Obsidianノートの `ai_allowed` 初期値は `0`。Telegram会話から記録したノートと `/save` ノートは `1` で登録し、認証情報はブロックする。TelegramのAI整理は受信後すぐに試行する。通常の雑談や質問はノートに保存しない。
 - この設定は「そのノートを外部AIへ送ってよい」という許可である。機微語の検出は保留条件にしない。
-- 病歴・金融・住所などの語は保留条件にしない。メール・電話・郵便番号・IP・URLクエリと `PRIVACY_BLOCKLIST` に登録した語を置換する。`PRIVACY_BLOCKLIST` は初期設定では空。認証情報らしい値は常にブロックする。
+- 病歴・金融・住所などの語は保留条件にしない。メール・電話・郵便番号・IP・URLクエリ、明示ラベル付きの口座番号・カード番号・個人番号・住所、および `PRIVACY_BLOCKLIST` に登録した語を置換する。`PRIVACY_BLOCKLIST` は初期設定では空。認証情報らしい値は常にブロックする。
 
 ### 送信処理
 
@@ -68,6 +69,11 @@ APIトークンは画面のメモリ内だけで扱い、`localStorage` やCooki
 - `note_relations`：AIが出した関連語に一致した別ノートのIDを保持する実リンク。
 - `telegram_note_revisions`：Telegramノートの訂正前本文。
 - `note_revisions`：更新前の本文とハッシュ。
+- `knowledge_type` / `knowledge_scope`：ノートを事実・経緯／判断根拠／手順、およびプロジェクト固有／汎用に分類。
+- `telegram_note_actions`：Botが作成・追記した直近操作の前後ハッシュを記録し、「今のなし」で論理退避または追記前へ復元。
+- `note_archive_events`：論理削除時のAI許可状態を記録し、復元操作で戻す。ノート本文と関連リンクは物理削除しない。
+- `bot_improvement_candidates`：応答・記録・検索の改善提案を承認待ちで保存。
+- `bot_behavior_rules` / `bot_policy_revisions`：承認済みの利用者設定とバージョン履歴。安全・認証・プライバシー制約はこの設定から変更できない。
 - `ai_audit`：日時、処理種別、ノート件数、検出ルールID、リスク分類、送信文字数、結果コード。本文・質問全文・認証情報・置換対応表は記録しない。
 - `app_meta`：同期カーソル、設定バージョン等。
 
@@ -75,11 +81,13 @@ APIトークンは画面のメモリ内だけで扱い、`localStorage` やCooki
 
 - パスを安定IDとして扱い、同じパスの本文が更新されたら旧版を履歴へ退避する。
 - `.md` のみ同期し、`.obsidian`、隠しディレクトリ、添付ファイルを除外する。
-- 1回のAPI同期は最大20ノート、1ノート最大100,000文字。同期スクリプトは10件ずつ送信し、100 KB超のファイルをスキップする。
+- 1回のAPI同期は最大20ノート、1ノート最大500,000文字。同期スクリプトはリクエスト本文900 KBまたは10ノートを上限にまとめて送信し、500 KB超のファイルをスキップする。
 - Vaultから消えたノートは自動削除しない。削除機能を追加する場合は、候補一覧とユーザー確認を先に設ける。
+- APIから明示的に論理アーカイブしたノートは、次回同期で `Akatuki Knowledge/Archive/` に移動して本文を保持する。D1で復元したノートは元のVaultパスへ再出力する。
 - パス変更は現段階では新規ノート扱いになり得る。
 - 検索はD1の部分一致検索。ベクトル検索や高度な意味検索は初期実装に含めない。
-- 受信直後に許可済みノートの整理を試し、失敗回数と次回時刻をD1に保存する。15分Cronで最大2件ずつ再試行し、バックオフは15分から最大24時間。
+- 受信直後に許可済みノートの整理を試し、失敗回数と次回時刻をD1に保存する。1時間Cronで最大2件ずつ再試行し、バックオフは15分から最大24時間。
+- Gemini上限、設定不足、自動整理失敗は本文を含めずD1の通知outboxへ記録し、Telegramへ通知する。通知の送信失敗もD1で再試行する。日単位で同種通知をまとめる。
 - QueueやWorkflowは使わず、D1の再試行列を整理待ちの正本にする。整理結果は原文のハッシュが一致する場合だけ保存する。
 
 ## 7. セキュリティ・課金
@@ -102,31 +110,31 @@ APIトークンは画面のメモリ内だけで扱い、`localStorage` やCooki
 - 本文・質問を保存しないAI監査ログ。
 - Telegram webhookのsecret headerと許可チャットID検証、`update_id` 重複排除。
 - Telegram会話履歴、ノート訂正・論理削除API、関連ノートリンク。
+- Telegram自然会話からの知識記録と追記、直近記録の取り消し、改善候補の承認・拒否・巻き戻し。
+- ノートの分類フィールドと論理アーカイブ・復元API。
 - AIタグ、ユーザータグ、ファイルパス、TelegramノートIDの分離。
 - D1ベースの再試行。
 
 ### Cloudflare上の状態
 
-- D1 `Akatuki-knowledge` は作成済み。
-- `notes`、`note_revisions`、`app_meta`、`ai_audit` と関連索引の存在を確認済み。
-- 2026-10-18にWranglerで確認：専用Worker `akatuki-knowledge` は存在し、最新の有効版は2026-10-17 16:48 UTCのSecret Change版。今回のローカル最新版は未デプロイ。
-- リモートD1の `d1_migrations` には `0001_initial.sql` と `0002_ai_privacy.sql` のみ記録され、`0003_telegram_workflow.sql` と `0004_sensitive_content_policy.sql` は未適用。Telegram用テーブルはまだない。
-- Worker Secretは `API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN` を確認。`TELEGRAM_WEBHOOK_SECRET` と `TELEGRAM_ALLOWED_CHAT_ID` は未設定。
-- 移行元の旧D1は、専用Workerの接続確認が終わるまで削除しない。
-- Cloudflareの請求プランは現在も未確認。Freeプラン前提で作業し、有料プラン変更やカード登録はしない。
-- Gemini `gemini-3.6-flash` は現在の公式モデル一覧で確認済み。無料枠のトークン単価は無料だが、利用枠はプロジェクトごとに異なる。無料枠では入力が製品改善に利用されるため、個人情報の送信可否を運用時に判断する。
+- 最新の実環境状態は2026-10-18時点で確認済み。D1マイグレーション `0001`〜`0006` を適用し、未適用なし。
+- Worker Version ID `29493686-7042-4dfb-b850-bcb3e74b4140` をデプロイし、2026-10-18 09:07 UTCに `/health` が `ok: true` を返すことを再確認。Cronは1時間ごと。
+- 本番D1はObsidianノート600件、Telegramノート2件、論理アーカイブ0件。
+- Worker Secret名5件を確認。秘密値は取得していない。追加語ブロックリスト `PRIVACY_BLOCKLIST` は未設定。
+- 実Vault同期は初回4件送信・3件出力・594件変更なし・競合1件保存。2回目は0件送信・0件出力・602件変更なし・競合0件。
+- 本番D1はObsidian 600件、Telegram 2件、論理アーカイブ0件、DBサイズ約3.46 MB。2026-10-18 09:09 UTC時点で、Telegram会話のユーザー・Bot記録が各4件あり、最新の会話処理は成功記録済み。整理失敗はTelegramノート1件（2回、次回対象 09:30:46 UTC）、Obsidianノートは0件。失敗通知は09:00:47 UTCにTelegramへ配信済み。
+- Cloudflare Freeプランはユーザー確認済み。既存YAOS Worker・同期設定は変更していない。
 
 ### 認証連携の確認
 
 - YAOSの既存チケットはWebSocket向けの `aud: "yaos-ws"` で署名され、5分を標準TTLとする。Knowledge WorkerのREST APIに対する認証トークンとして直接利用できる仕様ではない。
-- YAOS Workerを変更しない条件では、YAOSチケットの用途を拡張する実装はできない。チケット連携を必須にするなら、YAOS側の変更が必要になり、現行制約と両立しない。
+- 実Vaultの `.obsidian/plugins/yaos/manifest.json` はYAOS v2.1.1、`isDesktopOnly: false`。プラグインはiOSを排除しておらず、モバイルVault同期に使える構成。
+- iPhone実機のアプリ接続・同期完了はこのPCからは確認できていない。iPhone側でも同じVaultのYAOS同期が有効であることが、実運用の最終確認項目。
+- ローカル同期スクリプトはWindows用。iPhoneではYAOSがVaultを同期し、D1との送受信はWindows側スクリプトが担当する。YAOSは変更していない。
 - 現在のローカル実装は、専用Workerの `API_TOKEN` を画面で手入力する方式。自動連携は未実装で、これを使う場合はユーザーがトークンを安全に受け取り、画面に入力する手順が必要。
 
-### 次に行う確認
+### 未検証
 
-1. ローカルのテスト、ビルド、構文チェック、追加マイグレーションの適用を確認した。
-2. リモートWorker、D1スキーマ・適用済みマイグレーション、Secret名、デプロイ履歴を読み取り確認した。
-3. Telegramの許可チャットIDとWebhook secretが未設定のため、Webhookの本番確認は未完了。
-4. Cloudflare請求プランは未確認。明示承認前のリモートDB変更・デプロイは行っていない。
-5. `/health`、D1接続、Telegramの秘密ヘッダー・チャットID、重複排除、同期、検索、認証情報のAI送信拒否、再試行を実環境で検証する。
-6. 旧D1は削除しない。
+1. Telegram実メッセージの受信・会話応答・保存と、実障害時の通知配信は本番で確認済み。制御された障害シミュレーションは未実施。
+2. iPhone実機でYAOSの接続、Vault同期、iPhone編集→YAOS→Windows Vault→D1、Telegram追加→D1→Windows Vault→YAOS→iPhoneの往復。
+3. 同じノートをiPhoneとWindowsで同時編集したときのYAOS側の競合挙動。D1同期側は競合コピーを保存する。

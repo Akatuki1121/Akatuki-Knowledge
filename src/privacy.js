@@ -2,6 +2,10 @@ const REDACTION_RULES = [
   { id: 'email', pattern: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/giu, replacement: '[EMAIL]' },
   { id: 'phone', pattern: /(?<!\d)(?:\+81[-\s]?)?0\d{1,4}[-\s]?\d{1,4}[-\s]?\d{3,4}(?!\d)/gu, replacement: '[PHONE]' },
   { id: 'postal_code', pattern: /(?<!\d)〒?\d{3}[-ー]?\d{4}(?!\d)/gu, replacement: '[POSTAL_CODE]' },
+  { id: 'bank_account', pattern: /((?:銀行口座|口座)番号(?:は|が|[:=：])?\s*)\d{6,14}(?!\d)/giu, replacement: '$1[ACCOUNT_NUMBER]' },
+  { id: 'card_number', pattern: /((?:クレジットカード|カード)番号(?:は|が|[:=：])?\s*)(?:\d[ -]?){13,19}(?!\d)/giu, replacement: '$1[CARD_NUMBER]' },
+  { id: 'personal_id', pattern: /((?:マイナンバー|個人番号)(?:は|が|[:=：])?\s*)\d{12}(?!\d)/giu, replacement: '$1[PERSONAL_ID]' },
+  { id: 'street_address', pattern: /((?:自宅住所|住所)(?:は|が|[:=：])\s*)[^\n。！？!?]{3,100}/giu, replacement: '$1[ADDRESS]' },
   { id: 'ipv4', pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/gu, replacement: '[IP_ADDRESS]' },
   { id: 'url_query', pattern: /https?:\/\/[^\s?#]+\?[^\s#]*/giu, replacement: '[URL_WITH_QUERY]' },
 ];
