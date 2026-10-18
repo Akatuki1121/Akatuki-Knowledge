@@ -626,7 +626,7 @@ async function syncNotes(request, env) {
     if (previous) {
       await env.DB.prepare("INSERT INTO note_revisions (note_id, path, title, content, content_hash, saved_at) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(previous.id, path, previous.title, previous.content, previous.content_hash, now).run();
-      await env.DB.prepare(`UPDATE notes SET title = ?, content = ?, content_hash = ?, source_modified_at = ?, imported_at = ?, updated_at = ?, tags_json = ?, summary = NULL, ai_tags_json = '[]', related_json = '[]', organized_hash = NULL, organization_failures = 0, next_retry_at = NULL, review_state = 'ready', deleted_at = NULL WHERE path = ?`)
+      await env.DB.prepare(`UPDATE notes SET title = ?, content = ?, content_hash = ?, source_modified_at = ?, imported_at = ?, updated_at = ?, tags_json = ?, summary = NULL, ai_tags_json = '[]', related_json = '[]', organized_hash = NULL, organization_failures = 0, last_failure_stage = NULL, next_retry_at = NULL, review_state = 'ready', deleted_at = NULL WHERE path = ?`)
         .bind(title, content, contentHash, typeof input.modifiedAt === "string" ? input.modifiedAt.slice(0, 64) : null, now, now, tags, path).run();
       updated++;
     } else {
@@ -857,10 +857,10 @@ async function correctNote(request, url, env) {
   const reviewState = credential ? "blocked_credentials" : "ready";
   const tags = JSON.stringify(extractTags(body.content, table === "notes" ? undefined : []));
   if (aiAllowed === 0) {
-    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, ai_allowed = 0, sensitivity = COALESCE(?, sensitivity), review_state = ?, organization_failures = 0, next_retry_at = NULL WHERE id = ?`)
+    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, ai_allowed = 0, sensitivity = COALESCE(?, sensitivity), review_state = ?, organization_failures = 0, last_failure_stage = NULL, next_retry_at = NULL WHERE id = ?`)
       .bind(title, body.content, contentHash, now, tags, credential ? "credentials" : null, reviewState, id).run();
   } else {
-    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, ai_allowed = ?, review_state = 'ready', organization_failures = 0, next_retry_at = NULL WHERE id = ?`)
+    await env.DB.prepare(`UPDATE ${table} SET title = ?, content = ?, content_hash = ?, updated_at = ?, tags_json = ?, ai_tags_json = '[]', summary = NULL, related_json = '[]', organized_hash = NULL, ai_allowed = ?, review_state = 'ready', organization_failures = 0, last_failure_stage = NULL, next_retry_at = NULL WHERE id = ?`)
       .bind(title, body.content, contentHash, now, tags, aiAllowed, id).run();
   }
   await env.DB.prepare("DELETE FROM note_relations WHERE source_note_id = ? OR target_note_id = ?").bind(id, id).run();
@@ -955,6 +955,7 @@ async function organizePending(env, requestedLimit = 2, requestedIds = null) {
   let organized = 0, failed = 0, blocked = 0;
   for (const note of results) {
     const table = note.source === "telegram" ? "telegram_notes" : "notes";
+    let stage = "privacy_check";
     try {
       const inspected = inspectWholeContent(note.content, env);
       if (!inspected.ok) {
@@ -963,18 +964,23 @@ async function organizePending(env, requestedLimit = 2, requestedIds = null) {
         await writeAudit(env, "organize", 1, inspected.findings, 0, "blocked");
         continue;
       }
+      stage = "prompt_build";
       const excerptForAi = inspectAndRedact(excerpt(note.content, "", 12000), { blocklist: env.PRIVACY_BLOCKLIST || "" });
       if (!excerptForAi.ok) throw new Error("AI excerpt failed privacy inspection");
       const prompt = `次の個人メモの抜粋を整理してください。意味を変えず、事実を追加せず、JSONだけを返してください。\n形式: {"summary":"日本語で1〜3文の要約","tags":["短いタグ"],"related":["関連ノート検索用の語"],"knowledge_type":"fact|rationale|procedure","knowledge_scope":"project|general"}\nknowledge_typeは事実・経緯、判断根拠、再利用できる手順のいずれか。knowledge_scopeは特定プロジェクトに限定される知識ならproject、幅広く再利用できる知識ならgeneral。既存のユーザータグは変更しません。タグ・relatedは各最大8個。タイトルやパスは送信しません。\n本文:\n${excerptForAi.text}`;
+      stage = "gemini_call";
       const raw = await callGemini(env, prompt, 500);
+      stage = "parse_result";
       const parsed = parseJsonObject(raw);
       const summary = typeof parsed.summary === "string" ? parsed.summary.slice(0, 1500) : "";
       const tags = Array.isArray(parsed.tags) ? parsed.tags.filter((x) => typeof x === "string").slice(0, 8) : [];
       const relatedTerms = Array.isArray(parsed.related) ? parsed.related.filter((x) => typeof x === "string").map((x) => x.trim()).filter((x) => x.length >= 2).slice(0, 8) : [];
       const knowledgeType = ["fact", "rationale", "procedure"].includes(parsed.knowledge_type) ? parsed.knowledge_type : note.knowledge_type || "unknown";
       const knowledgeScope = ["project", "general"].includes(parsed.knowledge_scope) ? parsed.knowledge_scope : note.knowledge_scope || "project";
+      stage = "link_related";
       const linkedIds = await linkRelatedNotes(env, note, relatedTerms);
-      await env.DB.prepare(`UPDATE ${table} SET summary = ?, ai_tags_json = ?, related_json = ?, knowledge_type = ?, knowledge_scope = ?, organized_hash = ?, organization_failures = 0, next_retry_at = NULL WHERE id = ? AND content_hash = ? AND ai_allowed = 1`)
+      stage = "save_result";
+      await env.DB.prepare(`UPDATE ${table} SET summary = ?, ai_tags_json = ?, related_json = ?, knowledge_type = ?, knowledge_scope = ?, organized_hash = ?, organization_failures = 0, last_failure_stage = NULL, next_retry_at = NULL WHERE id = ? AND content_hash = ? AND ai_allowed = 1`)
         .bind(summary, JSON.stringify(tags), JSON.stringify(linkedIds), knowledgeType, knowledgeScope, note.content_hash, note.id, note.content_hash).run();
       await writeAudit(env, "organize", 1, inspected.findings, prompt.length, "success");
       organized++;
@@ -985,8 +991,8 @@ async function organizePending(env, requestedLimit = 2, requestedIds = null) {
       const attempts = Math.min(10, Number(failedCount?.organization_failures || 0) + 1);
       const delayMinutes = Math.min(24 * 60, 15 * (2 ** (attempts - 1)));
       const nextRetryAt = new Date(Date.now() + delayMinutes * 60_000).toISOString();
-      await env.DB.prepare(`UPDATE ${table} SET organization_failures = ?, next_retry_at = ?, review_state = 'ready' WHERE id = ? AND content_hash = ?`)
-        .bind(attempts, nextRetryAt, note.id, note.content_hash).run();
+      await env.DB.prepare(`UPDATE ${table} SET organization_failures = ?, last_failure_stage = ?, next_retry_at = ?, review_state = 'ready' WHERE id = ? AND content_hash = ?`)
+        .bind(attempts, stage, nextRetryAt, note.id, note.content_hash).run();
       await writeAudit(env, "organize", 1, [], 0, "failed");
       failed++;
     }

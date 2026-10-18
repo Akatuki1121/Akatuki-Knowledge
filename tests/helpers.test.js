@@ -681,7 +681,7 @@ function mockDb(notes) {
 test('automatic organization retries only due notes with AI permission', async () => {
   const source = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
   assert.match(source, /deleted_at IS NULL AND ai_allowed = 1 AND review_state = 'ready' AND \(next_retry_at IS NULL OR next_retry_at <= \?\)/);
-  assert.match(source, /organization_failures = \?, next_retry_at = \?/);
+  assert.match(source, /organization_failures = \?, last_failure_stage = \?, next_retry_at = \?/);
   assert.match(source, /ctx\.waitUntil\(runScheduledMaintenance/);
   assert.match(source, /自動整理に失敗したよ。ノートはD1に残して、次の再試行に回したよ。原因はまだ特定できていないよ。/);
   assert.doesNotMatch(source, /ノート本文は保護されていて/);
@@ -778,5 +778,9 @@ test('Gemini quota failures are recorded with a retry and a privacy-safe Telegra
   assert.ok(alert);
   assert.equal(alert.params[1], 'gemini_limit');
   assert.ok(writes.some(({ query, params }) => query.includes('organization_failures = ?') && params[0] === 1));
+  const retryWrite = writes.find(({ query }) => query.includes('last_failure_stage = ?'));
+  assert.ok(retryWrite);
+  assert.equal(retryWrite.params[1], 'gemini_call');
+  assert.doesNotMatch(JSON.stringify(retryWrite.params), /Private title|Private note body|quota exceeded/);
   assert.doesNotMatch(JSON.stringify(alert.params), /Private title|Private note body|quota exceeded/);
 });

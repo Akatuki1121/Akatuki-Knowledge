@@ -114,6 +114,7 @@ APIトークンは画面のメモリ内だけで扱い、`localStorage` やCooki
 - ノートの分類フィールドと論理アーカイブ・復元API。
 - AIタグ、ユーザータグ、ファイルパス、TelegramノートIDの分離。
 - D1ベースの再試行。
+- 整理失敗時に失敗段階（privacy_check／prompt_build／gemini_call／parse_result／link_related／save_result）だけを `last_failure_stage` に保存する（migration `0007`）。エラー本文・ノート内容は保存しない。**ローカルのみ。本番D1への適用とデプロイは未実施。**
 
 ### Cloudflare上の状態
 
