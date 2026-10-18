@@ -5,10 +5,10 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 ## 実装状況
 
 - ローカルのソース・テスト・ビルド構成：実装済み
-- Cloudflare D1 `Akatuki-knowledge`：作成済み。リモートはマイグレーション `0001`・`0002` 適用済み、`0003`・`0004` 未適用
-- 専用Worker：旧バージョンがデプロイ済み。2026-10-17 16:48 UTCのSecret Change版が稼働中で、このリポジトリの最新版は未デプロイ
-- Cloudflare Secrets：`API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN` を確認。`TELEGRAM_WEBHOOK_SECRET` と `TELEGRAM_ALLOWED_CHAT_ID` は未設定
-- 実環境でのAPI接続・同期・AI送信：未検証
+- Cloudflare D1 `Akatuki-knowledge`：作成済み。リモートはマイグレーション `0001`〜`0004` 適用済み
+- 専用Worker：2026-10-18 06:44 UTCに最新版をデプロイ済み（Version ID `3063cb71-1d2f-4cdf-897a-c125830bb420`）。Cronは15分間隔
+- Cloudflare Secrets：`API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_ALLOWED_CHAT_ID` を確認。`TELEGRAM_WEBHOOK_SECRET` とTelegram webhook登録は未完了
+- 許可チャットIDは登録済み。Webhook secretとTelegram webhook登録が残っている。API接続・同期・Gemini実呼び出し・Telegram end-to-end は未検証
 - 既存のYAOS Worker：変更していません
 
 ## 機能
@@ -51,9 +51,11 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 - Cloudflareアカウント
 - Gemini APIキー（AI機能を使う場合のみ）
 
-CloudflareはFreeプラン前提で進め、有料プランへの変更やカード登録は行いません。アカウントの請求プランは未確認です。Gemini APIキーはCloudflare Secretに存在しますが、API呼び出しは未検証です。
+Cloudflare Freeプランであることをユーザー確認済み。有料プランへの変更やカード登録はしていません。Gemini APIキーはCloudflare Secretに存在しますが、API呼び出しは未検証です。
 
 2026-10-18に確認した公式情報では、D1 Freeには1日500万行読み取り・10万行書き込み・合計5 GBの枠があり、日次上限を超えるとクエリが失敗します。検索は現状 `LIKE` 全行走査なので、データ量が増えたら索引方式を見直してください。[D1料金と上限](https://developers.cloudflare.com/d1/platform/pricing/)
+
+Worker Freeはアカウント全体で1日10万リクエストです。このWorkerの15分Cronは最大96実行/日で、その分も共通枠を使います。D1の日次上限もアカウント単位で、超えると各D1データベースのクエリが日付更新まで失敗します。現在のこのD1は約0.15 MB、保存ノート1件、AI整理待ち0件です。アカウント全体の残量はCloudflareダッシュボードで確認してください。[Workersの上限](https://developers.cloudflare.com/workers/platform/limits/)、[D1料金と上限](https://developers.cloudflare.com/d1/platform/pricing/)
 
 設定中の `gemini-3.6-flash` は公式の安定モデル一覧にあり、Free Tierの入出力単価は無料です。プロジェクトごとの利用上限は別途確認が必要です。Gemini無料枠では入力がGoogleの製品改善に使われると記載されています。利用者は個人情報を送信する方針を踏まえてGoogleのデータ取扱条件を確認してください。[Geminiモデル一覧](https://ai.google.dev/gemini-api/docs/models)、[Gemini料金とデータ利用](https://ai.google.dev/gemini-api/docs/pricing)
 
@@ -99,9 +101,15 @@ npx wrangler secret put TELEGRAM_ALLOWED_CHAT_ID
 npx wrangler secret put PRIVACY_BLOCKLIST
 ```
 
-Telegram Bot APIの `setWebhook` でWebhook URLを `https://<Workerのホスト>/telegram/webhook`、`secret_token` を `TELEGRAM_WEBHOOK_SECRET` と同じ値に設定します。Webhookは指定した単一チャットIDだけを処理します。画像・音声・添付ファイルは対象外です。
+許可チャットID `8913169731` はWorker Secret `TELEGRAM_ALLOWED_CHAT_ID` に登録済みです。Webhookは次のコマンドで安全に登録できます。Bot tokenは画面に表示されず、ソースやシェル履歴にも保存しません。Cloudflareにログインした状態でリポジトリから実行してください。`setWebhook` は保留中の更新を破棄しません。
 
-AIを使わない間は `GEMINI_API_KEY` を設定しなくて構いません。専用WorkerはFreeプラン前提で扱い、有料プランへの変更やカード登録は行いません。現時点でGemini APIキーSecretは存在しますが、API呼び出しは未検証です。請求状態は未確認であり、Freeであることを確認済みとは表現しません。
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\register-telegram-webhook.ps1
+```
+
+スクリプトはランダムなWebhook secretを生成してWorker Secretへ保存し、Telegram Bot APIへWebhookを設定したあと、URLを再取得して確認します。Webhookは指定チャットIDだけを処理します。画像・音声・添付ファイルは対象外です。
+
+AIを使わない間は `GEMINI_API_KEY` を設定しなくて構いません。専用WorkerはFreeプラン前提で扱い、有料プランへの変更やカード登録は行いません。Gemini APIキーSecretは存在しますが、API呼び出しは未検証です。
 
 ## Obsidianから同期
 

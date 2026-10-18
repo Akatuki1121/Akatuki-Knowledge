@@ -17,8 +17,8 @@
 ## Cloudflare確認結果
 
 - `wrangler whoami` によりCloudflare認証済みを確認。
-- `akatuki-knowledge` Workerはデプロイ済み。最新の有効版は2026-10-17 16:48 UTCのSecret Change版。ローカルの最新版は未デプロイ。
-- リモートD1では `0001_initial.sql` と `0002_ai_privacy.sql` が適用済み。Telegramワークフロー用の `0003` と機微語の確認待ちを解除する `0004` は未適用。
-- Worker Secretは `API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN` を確認。Webhook secretと許可チャットIDは未設定。
-- Cloudflareの請求プランは未確認。有料プランへの変更やカード登録は行わない。
-- 実環境のAPI・同期・AI・Telegram動作、旧D1削除は未完了。旧D1は変更・削除しない。
+- `akatuki-knowledge` Workerは2026-10-18 06:44 UTCにデプロイ済み。コードVersion ID: `3063cb71-1d2f-4cdf-897a-c125830bb420`。チャットID登録後の最新有効Version ID: `7cb956e0-16d2-4d86-9146-d620a9b34409`。
+- リモートD1では `0001` から `0004` まで適用済み。既存の `d1_migrations` が独自形式だったため、0003・0004のSQLを適用して履歴を追加した。その後、Wrangler標準形式へ移し、旧履歴を `d1_migrations_legacy_backup` に保存した。`wrangler d1 migrations list --remote` は「No migrations to apply」を返し、Telegram関連テーブルも読み取り確認済み。
+- Worker Secretは `API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN` を確認。`TELEGRAM_ALLOWED_CHAT_ID` はユーザー提供値を登録済み。`TELEGRAM_WEBHOOK_SECRET` は未設定。Telegram webhookは未登録。
+- Cloudflare Freeプランであることをユーザーが確認済み。有料プランへの変更やカード登録は行っていない。
+- 本番WorkerのデプロイとCron（15分間隔）反映を確認。API・同期・Gemini実呼び出し・Telegram end-to-end は未検証。旧D1は変更・削除しない。
