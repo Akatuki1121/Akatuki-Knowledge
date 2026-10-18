@@ -1,0 +1,140 @@
+# Akatuki Knowledge
+
+Obsidianを原本として扱う、個人用ナレッジ管理システムです。Cloudflare WorkersとD1を使い、Markdownメモの同期・検索・AI質問・整理・更新履歴を提供します。コードと運用設定はこのプロジェクト用に実装しています。外部プロジェクトは設計上の参考として扱い、その本体を組み込んだり、そのままデプロイしたりしません。
+
+## 実装状況
+
+- ローカルのソース・テスト・ビルド構成：実装済み
+- Cloudflare D1 `Akatuki-knowledge`：作成済み。テーブルと索引の存在を確認済み
+- 専用Worker：未デプロイ
+- 実環境でのAPI接続・同期・AI送信：未検証
+- 既存のYAOS Worker：変更していません
+
+## 機能
+
+- APIトークンで保護したWorker API
+- Obsidian Vault内のMarkdownを同期するローカルスクリプト
+- D1への原文・タグ・要約・更新日時の保存
+- Telegramからのテキスト取り込み。Telegramノートはファイルパスを持たず、独立したIDで管理
+- `update_id` 重複排除、許可チャットIDとWebhook secret headerの検証、直近40件の会話履歴
+- 本文の更新前バージョンを `note_revisions` に保存
+- 日本語の部分一致検索（意味検索ではありません）
+- ノートごとのAI送信許可
+- AI送信前のペイロードプレビュー、明示確認、プレビューと送信時の内容照合
+- メールアドレス・電話番号・郵便番号・IPアドレス・クエリ付きURLなどの検出と置換
+- 実際のパスワード・APIキー・トークン・秘密鍵などの認証情報を検出した場合の送信拒否
+- 病歴・金融・住所などの語では保留せず、識別情報や設定したブロックリスト語を置換してAI整理
+- 認証情報が検出されたノートはAI送信をブロック
+- AIタグはユーザータグと別に保存し、関連語から他ノートへの実リンクを作成
+- 整理の失敗回数と再試行時刻をD1に保存し、Cronで再試行
+- APIからノートを論理削除・訂正し、訂正前の本文を履歴に保存
+- Gemini APIを使った質問応答と要約・タグ付け
+- 本文や質問を保存しないAI監査ログ
+- Telegramの通常のノートはAI整理許可済みで登録。Obsidianノートは既存どおり明示許可が必要
+- QueueやWorkflowを使わず、D1を整理待ちの正本として使用。受信時に整理し、失敗は15分から最大24時間のバックオフで再試行
+- 添付ファイルは同期対象外
+
+## AI送信ルール
+
+1. ObsidianノートのAI送信許可は初期状態でOFFです。TelegramノートはONで登録し、機微語では保留しません。認証情報を含むノートは常にブロックです。
+2. 質問に関連するノートから必要な抜粋だけを使い、ノートのタイトルとパスは原則送信しません。
+3. 病歴・金融・住所などの語では自動整理を保留しません。メール・電話・郵便番号・IP・URLクエリと設定済みブロックリスト語を置換します。実際の認証情報らしい値を含むノートは送信しません。
+4. 質問や送信候補のノートに実際の認証情報が検出された場合、質問に認証情報が含まれていればリクエストを拒否し、ノート内で検出された場合はそのノートを送信候補から除外します。認証情報の説明文や単語だけでは拒否しません。
+5. 検出した認証情報はプレビュー・派生プロンプトでも伏せます。パターン検出は完全ではなく、すべての秘密情報を検出できる保証はありません。
+6. メールアドレス等の検出・置換は匿名化を保証しません。送信内容を必ず確認してから、明示的に送信します。
+7. Gemini APIのデータ取扱条件・モデル名・利用枠は利用前にGoogle側の最新情報で確認してください。未確認の状態で、機密性の高い情報を送信しないでください。
+
+## 必要なもの
+
+- Node.js 20以降
+- Cloudflareアカウント
+- Gemini APIキー（AI機能を使う場合のみ）
+
+CloudflareはFreeプラン前提で進め、デプロイ時に有料プランへの変更やカード登録は行いません。アカウントの請求状態はAPIから確認できていないため、Freeであることを確認済みとは扱いません。GeminiはAPIキー未設定のままにし、同期・検索を先に検証します。
+
+2026-10-18に確認した公式情報では、D1 Freeには1日500万行読み取り・10万行書き込み・合計5 GBの枠があり、日次上限を超えるとクエリが失敗します。検索は現状 `LIKE` 全行走査なので、データ量が増えたら索引方式を見直してください。[D1料金と上限](https://developers.cloudflare.com/d1/platform/pricing/)
+
+設定中の `gemini-3.6-flash` は現行モデルで、Standard無料枠の入力・出力単価は無料ですが、プロジェクトごとの利用上限は別途確認が必要です。Gemini無料枠では入力がGoogleの製品改善に使われると記載されています。個人情報を含むノートも送信する設定です。利用前にGoogleのデータ取扱条件を確認してください。[Geminiモデル一覧](https://ai.google.dev/gemini-api/docs/models)、[Gemini料金とデータ利用](https://ai.google.dev/gemini-api/docs/pricing)
+
+## ローカルでテスト・ビルド
+
+```sh
+npm test
+npm run build
+node --check src/index.js
+node --check src/privacy.js
+node --check scripts/sync.mjs
+node --check dist/worker.js
+```
+
+ローカルWorkerの起動には、Cloudflareの設定とD1ローカル環境が必要です。
+
+```sh
+npm run db:local
+npm run dev
+```
+
+`.dev.vars` はGitに登録されません。ローカルで必要な場合は以下のように設定します。
+
+```text
+API_TOKEN=十分に長いランダム文字列
+# AIを試す場合のみ設定
+GEMINI_API_KEY=Google AI Studioで発行したAPIキー
+```
+
+## Cloudflareの設定
+
+`wrangler.jsonc` は専用Worker名 `akatuki-knowledge` とD1 `Akatuki-knowledge` を指定しています。デプロイ先は既存のYAOSとは別です。
+
+APIトークンとAIキーはソースコードや設定ファイルに直接書かず、Worker Secretとして設定します。
+
+```sh
+npx wrangler secret put API_TOKEN
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+npx wrangler secret put TELEGRAM_ALLOWED_CHAT_ID
+```
+
+Telegram Bot APIの `setWebhook` でWebhook URLを `https://<Workerのホスト>/telegram/webhook`、`secret_token` を `TELEGRAM_WEBHOOK_SECRET` と同じ値に設定します。Webhookは指定した単一チャットIDだけを処理します。画像・音声・添付ファイルは対象外です。
+
+AIを使わない間は `GEMINI_API_KEY` を設定しなくて構いません。専用WorkerはFreeプラン前提で扱い、有料プランへの変更やカード登録は行いません。Gemini APIキーは未設定のままにし、同期・検索の実環境検証を先に進めます。請求状態は未確認であり、Freeであることを確認済みとは表現しません。
+
+## Obsidianから同期
+
+PowerShellの例です。Vaultのパスは実際のフォルダに置き換え、最初は複製したテスト用Vaultで確認してください。
+
+```powershell
+$env:KNOWLEDGE_URL = "http://127.0.0.1:8787"
+$env:KNOWLEDGE_API_TOKEN = "API_TOKENと同じ値"
+node .\scripts\sync.mjs "C:\path\to\your\vault"
+```
+
+同期スクリプトはMarkdownファイルだけを対象にし、`.obsidian`、隠しディレクトリ、添付ファイルを送信しません。1回に最大10件ずつ送信し、100 KBを超えるファイルはスキップします。リモートのノート削除は行いません。
+
+## API
+
+- `GET /health` — 公開ヘルスチェック
+- `GET /api/notes?limit=50` — ノート一覧
+- `GET /api/notes/:id/related` — 実際に関連づいたノート一覧
+- `DELETE /api/notes/:id` — ノートを論理削除
+- `POST /api/notes/:id/correction` — 本文を訂正し、訂正前を履歴に保存（JSON: `content`, 任意で `title`）
+- `GET /api/telegram/history?limit=40` — 許可済みチャットの直近会話履歴
+- `POST /api/sync` — Markdownノートを同期
+- `GET /api/search?q=...` — 部分一致検索
+- `POST /api/notes/:id/ai-permission` — ノートごとのAI送信許可を設定
+- `POST /api/ai-preview` — 送信候補を検査し、最終ペイロードをプレビュー
+- `POST /api/ask` — 明示確認と確認トークンが一致した場合にAIへ送信
+- `POST /api/organize` — AI送信許可済みノートを整理
+- `POST /telegram/webhook` — Telegram webhook。`X-Telegram-Bot-Api-Secret-Token` を検証
+
+`/api/*` には `Authorization: Bearer <API_TOKEN>` が必要です。
+
+## 制約・未実装
+
+- 検索は部分一致で、ベクトル検索・高度な意味検索はありません。
+- AI回答は検索で取得できたノートを根拠にします。
+- 定期整理は15分ごとに最大2件を再試行します。手動整理は最大5件です。Gemini APIキーが未設定ならAI整理は動作しません。
+- Vaultからの削除同期はしません。API削除は論理削除です。Notionなど他ソースからの取り込み、複数ユーザー管理、バックアップ復元UIは未実装です。
+- APIトークンは画面のメモリ内だけに保持し、ブラウザストレージには保存しません。
+- 実Cloudflare上のWorkerデプロイとエンドツーエンドの動作確認は未完了です。

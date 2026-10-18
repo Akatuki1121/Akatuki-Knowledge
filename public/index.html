@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark"><title>Akatuki Knowledge</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.55;color-scheme:light dark}*{box-sizing:border-box}body{margin:0 auto;padding:24px;max-width:900px}h1{font-size:1.5rem;margin-bottom:.25rem}.muted{opacity:.72;font-size:.92rem}label{display:block;font-weight:600;margin:14px 0 6px}input,textarea,button{font:inherit;border-radius:8px;border:1px solid #888;padding:10px;width:100%}textarea{min-height:100px;resize:vertical}button{width:auto;cursor:pointer;margin-top:8px}.row{display:flex;gap:8px;align-items:center}.row input{flex:1}.panel{border:1px solid #8887;border-radius:12px;padding:16px;margin-top:18px}.result{border-top:1px solid #8885;padding:12px 0}.result:first-child{border-top:0}.path{font-size:.85rem;opacity:.75;overflow-wrap:anywhere}.answer{white-space:pre-wrap;overflow-wrap:anywhere}.status{min-height:1.5em;margin-top:8px}.source{font-size:.9rem;margin:8px 0}.hidden{display:none}@media(max-width:600px){body{padding:14px}.row{align-items:stretch;flex-direction:column}.row button{width:100%}}
+  </style>
+</head>
+<body>
+  <h1>Akatuki Knowledge</h1>
+  <p class="muted">Obsidianメモの検索と質問。APIトークンはこの画面のメモリ内だけで扱い、保存しません。</p>
+  <p class="muted">ObsidianとTelegramのノートを検索できます。識別情報と設定したブロックリスト語は置換してAI整理し、認証情報を含むノートはAIへ送りません。</p>
+  <section class="panel">
+    <label for="token">APIトークン</label>
+    <input id="token" type="password" autocomplete="off" placeholder="Cloudflareに設定した API_TOKEN">
+    <label for="query">メモを検索</label>
+    <div class="row"><input id="query" placeholder="例：Obsidian 自動整理"><button id="search">検索</button></div>
+    <div id="results" aria-live="polite"></div>
+  </section>
+  <section class="panel">
+    <div class="row"><div style="flex:1"><strong>AI送信の許可管理</strong><div class="muted">ノートは初期状態で送信不可。許可したものだけAI機能に使います。</div></div><button id="loadNotes">一覧を読み込む</button></div>
+    <div id="notesForAi"></div>
+  </section>
+  <section class="panel">
+    <label for="question">メモをもとに質問する</label>
+    <textarea id="question" placeholder="例：以前決めた知識整理の方針は？"></textarea>
+    <button id="previewAsk">送信内容を確認</button>
+    <div id="previewArea" class="hidden">
+      <p class="muted">以下がGeminiへ送られる最終プロンプトです。内容を確認してから送信してください。</p>
+      <pre id="payloadPreview" class="answer" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+      <p id="riskInfo" class="muted"></p>
+      <button id="confirmAsk" disabled>この内容をGeminiに送信</button>
+    </div>
+    <div id="answer" class="answer" aria-live="polite"></div>
+    <div id="sources"></div>
+  </section>
+  <section class="panel">
+    <div class="row"><div style="flex:1"><strong>手動で自動整理を実行</strong><div class="muted">AI送信を許可したノートだけを最大5件処理します。</div></div><button id="organize">今すぐ整理</button></div>
+    <p class="muted">定期処理は初期状態で無効です。有効化する場合は、送信対象と無料枠を確認してから設定してください。</p>
+  </section>
+  <p id="status" class="status muted" role="status"></p>
+<script>
+  const $ = (id) => document.getElementById(id);
+  function token(){ return $('token').value.trim(); }
+  async function api(path, options={}){
+    if(!token()) throw new Error('APIトークンを入力してください。');
+    const response = await fetch(path,{...options,headers:{authorization:`Bearer ${token()}`,'content-type':'application/json',...(options.headers||{})}});
+    const data = await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  }
+  function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+  function status(message){$('status').textContent=message;}
+  $('search').addEventListener('click',async()=>{
+    const q=$('query').value.trim(); if(q.length<2){status('2文字以上で検索してください。');return;}
+    status('検索中…');$('results').innerHTML='';
+    try{const data=await api(`/api/search?q=${encodeURIComponent(q)}`);$('results').innerHTML=data.results.length?data.results.map(n=>`<article class="result"><strong>${esc(n.title)}</strong><div class="path">${esc(n.source==='telegram'?'Telegram':n.path||'')}</div><p>${esc(n.summary||n.excerpt||'')}</p><div class="muted">${esc((n.tags||[]).map(t=>'#'+t).join(' '))}</div><button data-related-id="${esc(n.id)}">関連ノートを表示</button><div data-related-list="${esc(n.id)}"></div></article>`).join(''):'該当するメモが見つかりませんでした。';bindRelatedButtons();status(`${data.results.length}件`);}catch(e){status(e.message);}
+  });
+  let previewReady = false;
+  let confirmationToken = '';
+  $('previewAsk').addEventListener('click',async()=>{
+    const question=$('question').value.trim();if(!question){status('質問を入力してください。');return;}
+    previewReady=false;$('confirmAsk').disabled=true;$('previewArea').classList.remove('hidden');$('payloadPreview').textContent='';$('answer').textContent='';$('sources').innerHTML='';
+    status('送信内容を検査中…');
+    try{
+      const data=await api('/api/ai-preview',{method:'POST',body:JSON.stringify({question})});
+      $('payloadPreview').textContent=data.payloadPreview||data.message||'送信できません。';
+      const findings=(data.findings||[]).join(', ')||'パターン検出なし';
+      $('riskInfo').textContent=`送信可能: ${data.sendable?'はい':'いいえ'} / 検出: ${findings}${data.blockedNotes?.length?` / 除外ノート: ${data.blockedNotes.length}件`:''}`;
+      previewReady=Boolean(data.sendable);confirmationToken=data.confirmationToken||'';$('confirmAsk').disabled=!previewReady||!confirmationToken;
+      status(previewReady?'内容を確認してください。':'送信できない場合は、未許可ノートや認証情報の検出を確認してください。');
+    }catch(e){$('payloadPreview').textContent=e.message;status(e.message);}
+  });
+  $('confirmAsk').addEventListener('click',async()=>{
+    if(!previewReady)return;
+    $('confirmAsk').disabled=true;status('Geminiへ送信中…');$('answer').textContent='';$('sources').innerHTML='';
+    try{const data=await api('/api/ask',{method:'POST',body:JSON.stringify({question:$('question').value.trim(),confirmSend:true,confirmationToken})});$('answer').textContent=data.answer||'';$('sources').innerHTML=(data.sources||[]).map((s,i)=>`<div class="source">[${i+1}] ${esc(s.title)}<div class="path">${esc(s.id)}</div></div>`).join('');status('回答しました。');}
+    catch(e){status(e.message);if(e.message.includes('プレビュー後に送信内容が変わった')){$('confirmAsk').disabled=true;}}finally{previewReady=false;confirmationToken='';}
+  });
+  $('loadNotes').addEventListener('click',async()=>{
+    status('ノート一覧を読み込み中…');
+    try{
+      const data=await api('/api/notes?limit=100');
+      $('notesForAi').innerHTML=data.notes.length?data.notes.map(n=>`<div class="result"><strong>${esc(n.title)}</strong><div class="path">${esc(n.source==='telegram'?'Telegram':n.path||'')} / ${esc(n.reviewState)}</div><div class="muted">${esc((n.tags||[]).map(t=>'#'+t).join(' '))}${n.aiTags?.length?` / AI: ${esc(n.aiTags.map(t=>'#'+t).join(' '))}`:''}</div><label style="font-weight:400"><input type="checkbox" data-note-id="${esc(n.id)}" ${n.aiAllowed?'checked':''} style="width:auto;margin-right:8px">AI送信を許可する</label><button data-related-id="${esc(n.id)}">関連ノートを表示</button><div data-related-list="${esc(n.id)}"></div></div>`).join(''):'ノートがありません。';bindRelatedButtons();
+      $('notesForAi').querySelectorAll('input[data-note-id]').forEach(input=>input.addEventListener('change',async()=>{
+        const id=input.dataset.noteId;input.disabled=true;
+        try{await api(`/api/notes/${encodeURIComponent(id)}/ai-permission`,{method:'POST',body:JSON.stringify({allowed:input.checked})});status('許可状態を更新しました。');}
+        catch(e){input.checked=!input.checked;status(e.message);}finally{input.disabled=false;}
+      }));
+      status(`${data.notes.length}件のノート`);
+    }catch(e){status(e.message);}
+  });
+  $('organize').addEventListener('click',async()=>{status('整理中…');try{const data=await api('/api/organize',{method:'POST',body:JSON.stringify({})});status(`整理対象 ${data.considered}件 / 成功 ${data.organized}件 / 失敗 ${data.failed}件`);}catch(e){status(e.message);}});
+  function bindRelatedButtons(){document.querySelectorAll('button[data-related-id]').forEach(button=>button.onclick=async()=>{const id=button.dataset.relatedId;const list=document.querySelector(`[data-related-list="${CSS.escape(id)}"]`);button.disabled=true;try{const data=await api(`/api/notes/${encodeURIComponent(id)}/related`);list.innerHTML=data.related.length?data.related.map(n=>`<div class="source"><strong>${esc(n.title)}</strong><div class="path">${esc(n.source==='telegram'?'Telegram':n.path||'')}</div></div>`).join(''):'関連ノートはまだありません。';}catch(e){list.textContent=e.message;}finally{button.disabled=false;}});}
+</script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+const REDACTION_RULES = [
+  { id: 'email', pattern: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/giu, replacement: '[EMAIL]' },
+  { id: 'phone', pattern: /(?<!\d)(?:\+81[-\s]?)?0\d{1,4}[-\s]?\d{1,4}[-\s]?\d{3,4}(?!\d)/gu, replacement: '[PHONE]' },
+  { id: 'postal_code', pattern: /(?<!\d)〒?\d{3}[-ー]?\d{4}(?!\d)/gu, replacement: '[POSTAL_CODE]' },
+  { id: 'ipv4', pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/gu, replacement: '[IP_ADDRESS]' },
+  { id: 'url_query', pattern: /https?:\/\/[^\s?#]+\?[^\s#]*/giu, replacement: '[URL_WITH_QUERY]' },
+];
+
+// These patterns target credential values, not merely words such as "password" or "API key".
+const CREDENTIAL_RULES = [
+  { id: 'api_key', pattern: /\b(?:AIza[0-9A-Za-z_-]{25,}|sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b/gu },
+  { id: 'credential_assignment', pattern: /\b(?:password|passwd|パスワード|api[_ -]?key|apiキー|access[_ -]?token|refresh[_ -]?token|secret|client_secret|秘密鍵|認証トークン)\b\s*[:=：]\s*["']?([^\s"',;]{8,})["']?/giu },
+  { id: 'bearer_token', pattern: /\bBearer\s+[A-Za-z0-9._~+\/-]{16,}={0,2}/giu },
+  { id: 'private_key_block', pattern: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]{20,}?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/gu },
+];
+
+const SENSITIVE_INFO_RULES = [
+  { id: 'health', pattern: /病歴|既往歴|診断|処方薬|服薬|通院|Crohn'?s disease|クローン病|潰瘍性大腸炎|精神疾患|障害者手帳/iu },
+  { id: 'financial', pattern: /クレジットカード番号|カード番号|口座番号|マイナンバー|個人番号/iu },
+  { id: 'location', pattern: /自宅住所|住所は|住んでいる住所|番地|部屋番号/iu },
+];
+
+export function inspectAndRedact(value, { blocklist = '' } = {}) {
+  if (typeof value !== 'string') return { ok: false, text: '', findings: ['invalid_input'], blocked: true };
+  if (value.length > 20_000) return { ok: false, text: '', findings: ['input_too_long'], blocked: true };
+
+  const findings = [];
+  for (const rule of SENSITIVE_INFO_RULES) {
+    if (rule.pattern.test(value)) findings.push(rule.id);
+  }
+
+  let text = value;
+  let credentialDetected = false;
+  for (const rule of CREDENTIAL_RULES) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(text)) {
+      findings.push('credentials', rule.id);
+      credentialDetected = true;
+      rule.pattern.lastIndex = 0;
+      // Redact in the preview/derived prompt too, but still block this payload.
+      text = text.replace(rule.pattern, '[CREDENTIAL_BLOCKED]');
+    }
+  }
+
+  for (const rule of REDACTION_RULES) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(text)) {
+      findings.push(rule.id);
+      rule.pattern.lastIndex = 0;
+      text = text.replace(rule.pattern, rule.replacement);
+    }
+  }
+
+  const terms = blocklist.split(/[\n,、]/u).map((s) => s.trim()).filter((s) => s.length >= 2).slice(0, 100);
+  for (let i = 0; i < terms.length; i++) {
+    const term = terms[i];
+    if (text.toLocaleLowerCase().includes(term.toLocaleLowerCase())) {
+      findings.push(`custom_${i + 1}`);
+      text = text.replace(new RegExp(escapeRegExp(term), 'giu'), '[REDACTED]');
+    }
+  }
+
+  const uniqueFindings = [...new Set(findings)];
+  const blocked = credentialDetected || uniqueFindings.includes('invalid_input') || uniqueFindings.includes('input_too_long');
+  return { ok: !blocked, text, findings: uniqueFindings, blocked };
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

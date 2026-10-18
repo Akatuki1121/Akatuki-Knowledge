@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "akatuki-knowledge",
+  "main": "dist/worker.js",
+  "compatibility_date": "2026-10-17",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "Akatuki-knowledge",
+      "database_id": "e8c57dbe-0175-43d8-9c16-0501e0c1d5a6",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GEMINI_MODEL": "gemini-3.6-flash",
+    "ORGANIZE_PER_RUN": "2"
+  },
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  }
+}
