@@ -5,13 +5,13 @@ Cloudflare D1を知識データの正本として扱い、Obsidian VaultとはMa
 ## 実装状況
 
 - ローカルのソース・テスト・ビルド構成：実装済み
-- Cloudflare D1 `Akatuki-knowledge`：マイグレーション `0001`〜`0006` 適用済み（2026-10-18確認）
-- 専用Worker：Version ID `c2d4a77a-d9a7-457f-a6f5-3b5e3f682dbf` をデプロイ済み。Cronは1時間ごと。`/health` は `ok: true` を返す
+- Cloudflare D1 `Akatuki-knowledge`：マイグレーション `0001`〜`0007` 適用済み（2026-10-18確認）
+- 専用Worker：Version ID `17c3215e-69e5-4e4b-88ef-520c41b560cd` をデプロイ済み。Cronは1時間ごと。`/health` は `ok: true` を返す
 - Cloudflare Secret名：`API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_ALLOWED_CHAT_ID`、`TELEGRAM_WEBHOOK_SECRET` を確認。秘密値は取得していない。`PRIVACY_BLOCKLIST` は未設定
 - Telegram webhookのURL登録を確認済み。2026-10-18の実会話ではユーザーメッセージ・Bot応答・Gemini処理成功がD1の記録で確認済み。実障害の通知もTelegramへ1件配信された。
 - 実Vault双方向同期：初回は4件D1へ送信、3件Vaultへ出力、594件変更なし、競合1件を競合フォルダへ保存、退避0件。2回目は0件送信・0件出力・602件変更なし・競合0件（2026-10-18）
 - 本番D1：Obsidianノート600件、Telegramノート2件、論理アーカイブ0件（0006適用後に確認）
-- YAOS：Windows上の実VaultにYAOSプラグイン v2.1.1 があり、プラグイン宣言はデスクトップ専用ではありません。YAOSをWindows↔iPhoneのVault同期に使えます。YAOS Workerや設定は変更していません。iPhone実機の接続状態は未確認です
+- YAOS：Windows上の実VaultにYAOSプラグイン v2.1.1 があり、プラグイン宣言はデスクトップ専用ではありません。YAOSをWindows↔iPhoneのVault同期に使えます。YAOS Workerや設定は変更していません。iPhone実機のYAOS同期は動作中です（蒼太さんの申告、2026-10-18）
 - エラー通知：自動整理エラー・Gemini上限・AI設定不足を本文なしでD1に記録し、Telegramへ通知。送信失敗はCronで再試行。種類ごとに1日単位で重複をまとめる
 
 ## 機能
@@ -119,6 +119,8 @@ AIを使わない間は `GEMINI_API_KEY` を設定しなくて構いません。
 
 ## Obsidianと双方向同期
 
+**自動実行**：`.\scripts\register-sync-task.ps1` を一度実行すると、Windowsタスクスケジューラのタスク `AkatukiKnowledgeSync` がログオン時と5分ごとに無人で同期します（`sync-vault.ps1 -Unattended`）。ログは `C:\Users\sou\AppData\Local\AkatukiKnowledge\sync.log` に変更・警告・失敗だけを記録します。削除は `.\scripts\register-sync-task.ps1 -Remove`。以下は手動実行の例です。
+
 PowerShellの例です。`scripts/sync-vault.ps1` は実際のVault（既定は `C:\Users\sou\Documents\Obsidian Vault`）とWorkerを双方向同期します。初回はWorkerの `API_TOKEN` を入力し、同期成功後にWindowsユーザー用のDPAPI暗号化でローカル保存します。2回目以降は入力不要です。保存先はプロジェクト外の `%LOCALAPPDATA%\AkatukiKnowledge\api-token.dpapi` です。
 
 ```powershell
@@ -157,4 +159,4 @@ PowerShellの例です。`scripts/sync-vault.ps1` は実際のVault（既定は 
 - 定期整理は1時間ごとに最大2件を再試行します。手動整理は最大5件です。Gemini APIキーが未設定ならAI整理は動作しません。
 - Vaultからの削除同期はしません。API削除は論理削除です。双方向同期の競合コピーは自動統合しないため、手動確認が必要です。Notionなど他ソースからの取り込み、複数ユーザー管理、バックアップ復元UIは未実装です。
 - APIトークンは画面のメモリ内だけに保持し、ブラウザストレージには保存しません。
-- 最新Worker Version ID `29493686-7042-4dfb-b850-bcb3e74b4140` をデプロイし、`/health` の正常応答を確認済みです。Telegram/Geminiの実会話と障害通知配信は確認済みです。2026-10-18時点でTelegramノート1件が再試行待ちで、一般的な処理失敗の原因段階は保存されていません。iPhone実機のYAOS同期は未確認です。
+- 最新Worker Version ID `17c3215e-69e5-4e4b-88ef-520c41b560cd` をデプロイし、`/health` の正常応答を確認済みです。Telegram/Geminiの実会話と障害通知配信は確認済みです。2026-10-18時点でTelegramノート1件が再試行待ちで、一般的な処理失敗の原因段階は保存されていません。iPhone実機のYAOS同期は動作中です（蒼太さんの申告、2026-10-18）。D1経由の往復は未検証です。

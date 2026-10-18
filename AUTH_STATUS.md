@@ -13,15 +13,16 @@
 - 実Vault `C:\Users\sou\Documents\Obsidian Vault` にYAOS Obsidianプラグイン v2.1.1 が導入されている。manifestの `isDesktopOnly` は `false`。
 - したがって、YAOSをPCとiPhoneのVault同期層として使える。構成は `D1 ↔ Windows同期スクリプト ↔ Windows Vault ↔ YAOS ↔ iPhone Vault`。
 - ローカルのD1同期スクリプトはWindows用で、iPhone上では動かさない。YAOSは同じVaultのファイルを端末間で運び、D1 APIを直接呼ばない。
-- YAOS Worker・プラグイン設定・認証情報は変更していない。iPhone実機における接続、初回同期、双方向往復は未確認。実機のYAOS側同期を有効にし、iCloud等ほかの同期サービスと同じVaultを重ねて同期しないこと。
+- YAOS Worker・プラグイン設定・認証情報は変更していない。iPhone実機のYAOS同期は蒼太さんの申告で動作中（2026-10-18）。D1経由の往復は未確認。実機のYAOS側同期を有効にし、iCloud等ほかの同期サービスと同じVaultを重ねて同期しないこと。
+- Windows側のD1同期はタスクスケジューラの `AkatukiKnowledgeSync`（ログオン時と5分ごと、無人実行）が担当する。API_TOKENは保存済みのDPAPI暗号化ファイルから読む。ログは `C:\Users\sou\AppData\Local\AkatukiKnowledge\sync.log`。
 - D1同期はD1版とVault版の同時変更を競合フォルダへ両方保存する。YAOS端末間で同時編集した場合の競合挙動は実機未確認。
 
 ## 最新のCloudflare確認
 
 - `wrangler whoami` はOAuthログイン済みを確認。
-- `0001`〜`0006` の本番D1マイグレーション適用済み。`wrangler d1 migrations list --remote` は未適用なし。
+- `0001`〜`0007` の本番D1マイグレーション適用済み。`wrangler d1 migrations list --remote` は未適用なし。
 - `bot_alerts` テーブルが存在。2026-10-18 09:00 UTCの処理失敗通知は09:00:47 UTCにTelegramへ配信済み。現在はTelegramノート1件が2回失敗し、次回対象時刻は09:30:46 UTC。Obsidianノートの失敗は0件。
-- Worker Version ID `29493686-7042-4dfb-b850-bcb3e74b4140` がデプロイ済み。Cronは1時間ごと。
+- Worker Version ID `17c3215e-69e5-4e4b-88ef-520c41b560cd` がデプロイ済み。Cronは1時間ごと。
 - 2026-10-18 09:07 UTCに `/health` が `ok: true`。本番D1はObsidian 600ノート、Telegram 2ノート、論理アーカイブ0、約3.46 MB。
 - Cloudflare Freeプランはユーザー確認済み。秘密値は表示・取得していない。
 
@@ -37,4 +38,4 @@
 - Worker buildと `src/index.js`、双方向同期スクリプトの構文確認に成功。
 - 本番migration、Worker deploy、health、migration一覧、D1テーブルと件数を確認。Telegramの実メッセージがD1にユーザー・Bot双方で記録され、会話処理成功の監査記録も確認。実障害の通知もTelegramへ配信された。
 - 実Vault双方向同期は過去に初回4件送信・3件出力・競合1件を保存し、2回目0件送信・0件出力で安定することを確認。
-- 制御された障害シミュレーションと、iPhone実機の同期は未確認。
+- 制御された障害シミュレーションと、D1経由のiPhone往復は未確認（YAOS自体のPC↔iPhone同期は蒼太さんの申告で動作中）。

@@ -18,8 +18,8 @@ Cloudflare D1を知識データの正本として保持し、ObsidianとはMarkd
 
 - **D1 `Akatuki-knowledge`**：知識データの正本。ObsidianとTelegramから受け取った本文と履歴を保持する。
 - **Obsidian Vault**：Markdownで閲覧・編集・持ち出しする。Markdownだけを同期する。
-- **ローカル同期スクリプト**：Windows Vaultの変更をWorkerへ送り、Telegramを含むWorkerノートをMarkdownでVaultへ書き出す。競合は両方の内容を残し、削除は伝播しない。
-- **YAOS**：Windows上の既存YAOSプラグインで、同じVaultをWindowsとiPhone間で同期する。D1との直接通信やYAOS Workerの変更は行わない。構成上のデータ経路は D1 ↔ ローカル同期スクリプト ↔ Windows Vault ↔ YAOS ↔ iPhone Vault。
+- **ローカル同期スクリプト**：Windows Vaultの変更をWorkerへ送り、Telegramを含むWorkerノートをMarkdownでVaultへ書き出す。競合は両方の内容を残し、削除は伝播しない。Windowsタスクスケジューラのタスク `AkatukiKnowledgeSync`（`scripts\register-sync-task.ps1` で登録、`-Remove` で削除）がログオン時と5分ごとに無人実行する。ログは `C:\Users\sou\AppData\Local\AkatukiKnowledge\sync.log`（変更・警告・失敗のみ）。
+- **YAOS**：Windows上の既存YAOSプラグインで、同じVaultをWindowsとiPhone間で同期する。D1との直接通信やYAOS Workerの変更は行わない。構成上のデータ経路は D1 ↔ ローカル同期スクリプト ↔ Windows Vault ↔ YAOS ↔ iPhone Vault。YAOSサーバーはノート本文を読み書きするAPIを持たず（WebSocketのYjs同期・blob・snapshotのみ）、プラグインとサーバーが同一スキーマ版だけを受け入れるため、Knowledge WorkerがYjs参加者としてYAOSへ直接つなぐ方式は現時点では採用していない（2026-10-18調査）。
 - **Telegram Bot**：許可済みチャットで会話応答を行い、自然な会話から持続的な知識を判断して記録する。`/save` による明示保存にも対応する。ノートはパスを持たない独立IDで管理し、「ここまでに出た知識まとめて」で会話の要点を保存、「○○再整理して」で対象ノートを再整理する。
 - **Cloudflare Worker**：認証、同期、検索、質問UI/API、AI送信前の検査を担当する。
 - **Gemini API**：AI送信が許可されたノートから作成した、検査済みの最小限の文章を受け取る。
@@ -114,12 +114,12 @@ APIトークンは画面のメモリ内だけで扱い、`localStorage` やCooki
 - ノートの分類フィールドと論理アーカイブ・復元API。
 - AIタグ、ユーザータグ、ファイルパス、TelegramノートIDの分離。
 - D1ベースの再試行。
-- 整理失敗時に失敗段階（privacy_check／prompt_build／gemini_call／parse_result／link_related／save_result）だけを `last_failure_stage` に保存する（migration `0007`）。エラー本文・ノート内容は保存しない。**ローカルのみ。本番D1への適用とデプロイは未実施。**
+- 整理失敗時に失敗段階（privacy_check／prompt_build／gemini_call／parse_result／link_related／save_result）だけを `last_failure_stage` に保存する（migration `0007`）。エラー本文・ノート内容は保存しない。本番D1へ適用しデプロイ済み（2026-10-18）。
 
 ### Cloudflare上の状態
 
-- 最新の実環境状態は2026-10-18時点で確認済み。D1マイグレーション `0001`〜`0006` を適用し、未適用なし。
-- Worker Version ID `29493686-7042-4dfb-b850-bcb3e74b4140` をデプロイし、2026-10-18 09:07 UTCに `/health` が `ok: true` を返すことを再確認。Cronは1時間ごと。
+- 最新の実環境状態は2026-10-18時点で確認済み。D1マイグレーション `0001`〜`0007` を適用し、未適用なし。
+- Worker Version ID `17c3215e-69e5-4e4b-88ef-520c41b560cd` をデプロイし、2026-10-18 09:07 UTCに `/health` が `ok: true` を返すことを再確認。Cronは1時間ごと。
 - 本番D1はObsidianノート600件、Telegramノート2件、論理アーカイブ0件。
 - Worker Secret名5件を確認。秘密値は取得していない。追加語ブロックリスト `PRIVACY_BLOCKLIST` は未設定。
 - 実Vault同期は初回4件送信・3件出力・594件変更なし・競合1件保存。2回目は0件送信・0件出力・602件変更なし・競合0件。
@@ -130,12 +130,12 @@ APIトークンは画面のメモリ内だけで扱い、`localStorage` やCooki
 
 - YAOSの既存チケットはWebSocket向けの `aud: "yaos-ws"` で署名され、5分を標準TTLとする。Knowledge WorkerのREST APIに対する認証トークンとして直接利用できる仕様ではない。
 - 実Vaultの `.obsidian/plugins/yaos/manifest.json` はYAOS v2.1.1、`isDesktopOnly: false`。プラグインはiOSを排除しておらず、モバイルVault同期に使える構成。
-- iPhone実機のアプリ接続・同期完了はこのPCからは確認できていない。iPhone側でも同じVaultのYAOS同期が有効であることが、実運用の最終確認項目。
+- iPhone実機のYAOS同期は蒼太さんの申告で動作中（2026-10-18）。このPCからは確認できていない。
 - ローカル同期スクリプトはWindows用。iPhoneではYAOSがVaultを同期し、D1との送受信はWindows側スクリプトが担当する。YAOSは変更していない。
 - 現在のローカル実装は、専用Workerの `API_TOKEN` を画面で手入力する方式。自動連携は未実装で、これを使う場合はユーザーがトークンを安全に受け取り、画面に入力する手順が必要。
 
 ### 未検証
 
 1. Telegram実メッセージの受信・会話応答・保存と、実障害時の通知配信は本番で確認済み。制御された障害シミュレーションは未実施。
-2. iPhone実機でYAOSの接続、Vault同期、iPhone編集→YAOS→Windows Vault→D1、Telegram追加→D1→Windows Vault→YAOS→iPhoneの往復。
+2. iPhone編集→YAOS→Windows Vault→D1、Telegram追加→D1→Windows Vault→YAOS→iPhoneの往復（YAOS自体のiPhone同期は動作中）。
 3. 同じノートをiPhoneとWindowsで同時編集したときのYAOS側の競合挙動。D1同期側は競合コピーを保存する。
