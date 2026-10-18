@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $workerUrl = 'https://akatuki-knowledge.sousou-e1121.workers.dev'
 $webhookUrl = "$workerUrl/telegram/webhook"
-$secureToken = Read-Host 'Telegram Bot Token (入力は画面に表示されません)' -AsSecureString
+$secureToken = Read-Host 'Telegram bot token (input is hidden)' -AsSecureString
 $tokenPtr = [IntPtr]::Zero
 $botToken = $null
 $telegramApi = $null

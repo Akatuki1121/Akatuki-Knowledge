@@ -17,8 +17,8 @@
 ## Cloudflare確認結果
 
 - `wrangler whoami` によりCloudflare認証済みを確認。
-- `akatuki-knowledge` Workerは2026-10-18 06:44 UTCにデプロイ済み。コードVersion ID: `3063cb71-1d2f-4cdf-897a-c125830bb420`。チャットID登録後の最新有効Version ID: `7cb956e0-16d2-4d86-9146-d620a9b34409`。
+- `akatuki-knowledge` Workerは2026-10-18に最終版をデプロイ済み。Version ID: `36559878-3c84-46fc-a2c8-7f4d66110b45`。Cronは1時間間隔。
 - リモートD1では `0001` から `0004` まで適用済み。既存の `d1_migrations` が独自形式だったため、0003・0004のSQLを適用して履歴を追加した。その後、Wrangler標準形式へ移し、旧履歴を `d1_migrations_legacy_backup` に保存した。`wrangler d1 migrations list --remote` は「No migrations to apply」を返し、Telegram関連テーブルも読み取り確認済み。
-- Worker Secretは `API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN` を確認。`TELEGRAM_ALLOWED_CHAT_ID` はユーザー提供値を登録済み。`TELEGRAM_WEBHOOK_SECRET` は未設定。Telegram webhookは未登録。
+- Worker Secretは `API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN` を確認。`TELEGRAM_ALLOWED_CHAT_ID` はユーザー提供値を登録済み。`TELEGRAM_WEBHOOK_SECRET` を設定済み。Telegram webhookは登録済みで、pending update 0件を確認。
 - Cloudflare Freeプランであることをユーザーが確認済み。有料プランへの変更やカード登録は行っていない。
-- 本番WorkerのデプロイとCron（15分間隔）反映を確認。API・同期・Gemini実呼び出し・Telegram end-to-end は未検証。旧D1は変更・削除しない。
+- 本番WorkerのデプロイとCron（1時間間隔）反映を確認。Webhook設定URL、health、Webhookの未認証リクエスト拒否を確認。API・同期・Gemini実呼び出し・Telegram end-to-end は未検証。旧D1は変更・削除しない。

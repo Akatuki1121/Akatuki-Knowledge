@@ -6,9 +6,9 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 
 - ローカルのソース・テスト・ビルド構成：実装済み
 - Cloudflare D1 `Akatuki-knowledge`：作成済み。リモートはマイグレーション `0001`〜`0004` 適用済み
-- 専用Worker：2026-10-18 06:44 UTCに最新版をデプロイ済み（Version ID `3063cb71-1d2f-4cdf-897a-c125830bb420`）。Cronは15分間隔
-- Cloudflare Secrets：`API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_ALLOWED_CHAT_ID` を確認。`TELEGRAM_WEBHOOK_SECRET` とTelegram webhook登録は未完了
-- 許可チャットIDは登録済み。Webhook secretとTelegram webhook登録が残っている。API接続・同期・Gemini実呼び出し・Telegram end-to-end は未検証
+- 専用Worker：2026-10-18に最終版をデプロイ済み（Version ID `36559878-3c84-46fc-a2c8-7f4d66110b45`）。Cronは1時間間隔
+- Cloudflare Secrets：`API_TOKEN`、`GEMINI_API_KEY`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_ALLOWED_CHAT_ID` を確認。`TELEGRAM_WEBHOOK_SECRET` とTelegram webhookを設定済み
+- Telegram webhookのURL登録は確認済み。実メッセージ受信からGemini応答までのend-to-endは未検証
 - 既存のYAOS Worker：変更していません
 
 ## 機能
@@ -27,12 +27,12 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 - 病歴・金融・住所などの語では保留せず、識別情報や設定したブロックリスト語を置換してAI整理
 - 認証情報が検出されたノートはAI送信をブロック
 - AIタグはユーザータグと別に保存し、関連語から他ノートへの実リンクを作成
-- 整理の失敗回数と再試行時刻をD1に保存し、Cronで再試行
+- 整理の失敗回数と再試行時刻をD1に保存し、1時間ごとのCronで再試行
 - APIからノートを論理削除・訂正し、訂正前の本文を履歴に保存
 - Gemini APIを使った質問応答と要約・タグ付け
 - 本文や質問を保存しないAI監査ログ
 - Telegramの通常のノートはAI整理許可済みで登録。Obsidianノートは既存どおり明示許可が必要
-- QueueやWorkflowを使わず、D1を整理待ちの正本として使用。受信時に整理し、失敗は15分から最大24時間のバックオフで再試行
+- QueueやWorkflowを使わず、D1を整理待ちの正本として使用。受信時に整理し、失敗は15分から最大24時間のバックオフ（Cronは1時間ごと）で再試行
 - 添付ファイルは同期対象外
 
 ## AI送信ルール
@@ -42,7 +42,7 @@ Obsidianを原本として扱う、個人用ナレッジ管理システムです
 3. 病歴・金融・住所などの語では自動整理を保留しません。メール・電話・郵便番号・IP・URLクエリと `PRIVACY_BLOCKLIST` に設定した語を置換します。`PRIVACY_BLOCKLIST` は初期設定では空です。実際の認証情報らしい値を含むノートは送信しません。
 4. 質問や送信候補のノートに実際の認証情報が検出された場合、質問に認証情報が含まれていればリクエストを拒否し、ノート内で検出された場合はそのノートを送信候補から除外します。認証情報の説明文や単語だけでは拒否しません。
 5. 検出した認証情報はプレビュー・派生プロンプトでも伏せます。パターン検出は完全ではなく、すべての秘密情報を検出できる保証はありません。
-6. メールアドレス等の検出・置換は匿名化を保証しません。送信内容を必ず確認してから、明示的に送信します。
+6. メールアドレス等の検出・置換は匿名化を保証しません。AI質問では、送信前プレビューを確認して明示的に送信します。自動整理を許可したノートは受信時・再試行時に送信します。
 7. このシステムは、認証情報を除去・拒否したうえで、AI送信が許可されたノートの個人情報や機微情報をGeminiへ自動送信します。Gemini無料枠の入力はGoogleの製品改善に使われる場合があります。利用者がGoogleのデータ取扱条件を確認したうえで運用してください。
 
 ## 必要なもの
@@ -55,7 +55,7 @@ Cloudflare Freeプランであることをユーザー確認済み。有料プ�
 
 2026-10-18に確認した公式情報では、D1 Freeには1日500万行読み取り・10万行書き込み・合計5 GBの枠があり、日次上限を超えるとクエリが失敗します。検索は現状 `LIKE` 全行走査なので、データ量が増えたら索引方式を見直してください。[D1料金と上限](https://developers.cloudflare.com/d1/platform/pricing/)
 
-Worker Freeはアカウント全体で1日10万リクエストです。このWorkerの15分Cronは最大96実行/日で、その分も共通枠を使います。D1の日次上限もアカウント単位で、超えると各D1データベースのクエリが日付更新まで失敗します。現在のこのD1は約0.15 MB、保存ノート1件、AI整理待ち0件です。アカウント全体の残量はCloudflareダッシュボードで確認してください。[Workersの上限](https://developers.cloudflare.com/workers/platform/limits/)、[D1料金と上限](https://developers.cloudflare.com/d1/platform/pricing/)
+Worker Freeはアカウント全体で1日10万リクエストです。このWorkerの1時間Cronは最大24実行/日で、その分も共通枠を使います。D1の日次上限もアカウント単位で、超えると各D1データベースのクエリが日付更新まで失敗します。現在のこのD1は約0.15 MB、保存ノート1件、AI整理待ち0件です。アカウント全体の残量はCloudflareダッシュボードで確認してください。[Workersの上限](https://developers.cloudflare.com/workers/platform/limits/)、[D1料金と上限](https://developers.cloudflare.com/d1/platform/pricing/)
 
 設定中の `gemini-3.6-flash` は公式の安定モデル一覧にあり、Free Tierの入出力単価は無料です。プロジェクトごとの利用上限は別途確認が必要です。Gemini無料枠では入力がGoogleの製品改善に使われると記載されています。利用者は個人情報を送信する方針を踏まえてGoogleのデータ取扱条件を確認してください。[Geminiモデル一覧](https://ai.google.dev/gemini-api/docs/models)、[Gemini料金とデータ利用](https://ai.google.dev/gemini-api/docs/pricing)
 
@@ -145,7 +145,7 @@ node .\scripts\sync.mjs "C:\path\to\your\vault"
 
 - 検索は部分一致で、ベクトル検索・高度な意味検索はありません。
 - AI回答は検索で取得できたノートを根拠にします。
-- 定期整理は15分ごとに最大2件を再試行します。手動整理は最大5件です。Gemini APIキーが未設定ならAI整理は動作しません。
+- 定期整理は1時間ごとに最大2件を再試行します。手動整理は最大5件です。Gemini APIキーが未設定ならAI整理は動作しません。
 - Vaultからの削除同期はしません。API削除は論理削除です。Notionなど他ソースからの取り込み、複数ユーザー管理、バックアップ復元UIは未実装です。
 - APIトークンは画面のメモリ内だけに保持し、ブラウザストレージには保存しません。
-- 実Cloudflare上のWorkerデプロイとエンドツーエンドの動作確認は未完了です。
+- 実Cloudflare上のWorkerデプロイとCron設定は確認済みです。Telegram/Geminiの実動作end-to-endは未検証です。

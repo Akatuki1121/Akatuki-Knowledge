@@ -17,6 +17,6 @@
     "ORGANIZE_PER_RUN": "2"
   },
   "triggers": {
-    "crons": ["*/15 * * * *"]
+    "crons": ["0 * * * *"]
   }
 }
