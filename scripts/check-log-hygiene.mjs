@@ -17,8 +17,9 @@ for (const [name, source] of [["src/index.js", workerSource], ["src/sync-outbox.
 }
 
 assert.ok(
-  workerSource.includes('from "./log-sanitize.mjs"'),
-  "the Worker entry point must use the shared log sanitizer"
+  workerSource.includes('from "./log-sanitize.mjs"')
+    || (workerSource.includes("function describeSafeFailure(") && workerSource.includes("function safeErrorCode(")),
+  "the Worker entry point must use the shared log sanitizer, either as an import or in the restored production bundle"
 );
 
 // アプリ側の console.* は、固定のイベント名だけの出力 (分類 A のタイミングログ等) か、

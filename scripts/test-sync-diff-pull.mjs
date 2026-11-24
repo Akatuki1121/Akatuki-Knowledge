@@ -19,7 +19,7 @@ function sliceFunction(name) {
 }
 
 function constantValue(name) {
-  const match = source.match(new RegExp(`var ${name} = (\\d+);`));
+  const match = source.match(new RegExp(`var ${name} = ([0-9]+(?:\\.[0-9]+)?(?:e[+-]?\\d+)?);`, "i"));
   assert.ok(match, `Could not find constant ${name}`);
   return Number(match[1]);
 }

@@ -44,10 +44,12 @@ async function sha256Hex(text) {
 }
 const norm = (value) => String(value ?? "").replaceAll("\\", "/").normalize("NFC");
 const __name = (fn) => fn;
+const __name6 = (fn) => fn;
+const sha256Hex3 = sha256Hex;
 const RESERVED_ROOT = "Akatuki Knowledge";
 const WORKER_DEVICE = "test-worker";
 const MIN_VAULT_FILES_FOR_WRITE = 50;
-const deps = { YMap, YText, readUuid, isValidSyncUuid, deterministicUuid, sha256Hex, norm, __name, RESERVED_ROOT, WORKER_DEVICE, MIN_VAULT_FILES_FOR_WRITE };
+const deps = { YMap, YText, readUuid, isValidSyncUuid, deterministicUuid, sha256Hex, sha256Hex3, norm, __name, __name6, RESERVED_ROOT, WORKER_DEVICE, MIN_VAULT_FILES_FOR_WRITE };
 const TestDO = new Function(...Object.keys(deps), "return class TestDO { " + methods + "\n}")(...Object.values(deps));
 
 const TG_DIR = RESERVED_ROOT + "/Telegram/";

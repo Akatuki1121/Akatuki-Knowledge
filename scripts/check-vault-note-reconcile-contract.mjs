@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+const source = (await readFile(new URL("../src/index.js", import.meta.url), "utf8")).replace(/\\u([0-9a-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 const route = 'if (url.pathname === "/sync/vault-note" && request.method === "GET")';
 const reconcileRoute = 'if (url.pathname === "/sync/reconcile-note" && request.method === "POST")';
 assert.ok(source.includes(route), "vault body read route must exist");
@@ -27,7 +27,7 @@ for (const contract of [
   "directionByPath",
   "direction_mismatch",
   "verified: true",
-  "await sha256Hex(note.content) !== expectedD1Hash",
+  "await sha256Hex3(note.content) !== expectedD1Hash",
   'direction === "vault_to_d1"',
   "textValue.delete(0, textValue.length)",
   "pathToId.set(path, current.fileId)",
