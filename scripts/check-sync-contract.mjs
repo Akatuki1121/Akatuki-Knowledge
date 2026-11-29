@@ -96,7 +96,7 @@ for (const contract of [
   'pathToId.set(desiredPath, fileId)',
   'pathToId.delete(current.path)',
   'current.deleted || pathChanged || indexChanged ? 1 : 0',
-  'var PULL_CRON = "* * * * *";',
+  'var PULL_CRON = "0 * * * *";',
   'var TASK_RECOVERY_CRON = "*/15 * * * *";',
   "function summarizeVaultPull(result, error, source)",
   "async function persistVaultPullDiagnostics(env, summary)",
@@ -123,6 +123,13 @@ for (const contract of [
   "var READ_REFRESH_STALE_MS = 6e4;",
   "async function refreshVaultBeforeRead(env, ctx, origin)",
   'summarizeVaultPull(result, null, "read")',
+  "async function handleVaultSignal(request, env, ctx, origin)",
+  "async function runVaultSignalPull(env, ctx, origin)",
+  'var VAULT_SIGNAL_KEY_HEADER = "x-vault-signal-key";',
+  'url.pathname === "/sync/signal" && request.method === "POST"',
+  'beginVaultPullRun(env, "signal")',
+  'summarizeVaultPull(result, error, "signal")',
+  "env.VAULT_SIGNAL_KEY",
   'route === "diff" ? "changes-diff" : "changes"',
   "async diffFromPersistedState()",
   'action === "changes-diff"',
@@ -227,7 +234,7 @@ for (const [name, endMarker, batchCall] of [
 
 assert.ok(!source.includes('SELECT id, path, title, content, deleted_at FROM " + entityType'), "Telegram notes do not have a path column");
 assert.ok(!source.includes("isHourlyCronTick"), "The hourly gate from the reverted 15-minute cron change must not return");
-assert.ok(!source.includes('var PULL_CRON = "0 * * * *"'), "The scheduled pull trigger fires every minute with an adaptive cadence (method 2); the hourly-only schedule must not return");
+assert.ok(!source.includes('var PULL_CRON = "* * * * *"'), "The scheduled pull trigger is hourly only; intake between hours is driven by the YAOS change signal, so the every-minute trigger must not return");
 assert.ok(!source.includes('var PULL_CRON = "*/5 * * * *"'), "The fixed five-minute trigger must not return; the cadence is adaptive (fast while active, hourly full pull while quiet)");
 
 for (const contract of [
