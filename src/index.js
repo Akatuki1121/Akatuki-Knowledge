@@ -4592,7 +4592,7 @@ async function claimScheduledPull(env) {
 __name(claimScheduledPull, "claimScheduledPull");
 __name6(claimScheduledPull, "claimScheduledPull");
 var PULL_ACTIVITY_KEY = "vault_pull_activity";
-var ACTIVE_EMPTY_PULL_LIMIT = 5;
+var ACTIVE_EMPTY_PULL_LIMIT = 2;
 async function readVaultPullActivity(env) {
   try {
     const row = await env.DB.prepare("SELECT value FROM app_meta WHERE key = ?").bind(PULL_ACTIVITY_KEY).first();
