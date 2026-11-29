@@ -357,7 +357,7 @@ __name(claimScheduledPull, "claimScheduledPull");
 // { active, emptyStreak }; bookkeeping failures degrade to "active", so a
 // broken state row can cost extra pulls but never stops the intake.
 var PULL_ACTIVITY_KEY = "vault_pull_activity";
-var ACTIVE_EMPTY_PULL_LIMIT = 5;
+var ACTIVE_EMPTY_PULL_LIMIT = 2;
 async function readVaultPullActivity(env) {
   try {
     const row = await env.DB.prepare("SELECT value FROM app_meta WHERE key = ?").bind(PULL_ACTIVITY_KEY).first();

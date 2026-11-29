@@ -116,7 +116,7 @@ for (const contract of [
   "function isOnTheHourTick(scheduledTime)",
   "at.getUTCMinutes() === 0",
   'var PULL_ACTIVITY_KEY = "vault_pull_activity";',
-  "var ACTIVE_EMPTY_PULL_LIMIT = 5;",
+  "var ACTIVE_EMPTY_PULL_LIMIT = 2;",
   "async function readVaultPullActivity(env)",
   "async function updateVaultPullActivity(env, route, result)",
   "var READ_REFRESH_STALE_MS = 60000;",
