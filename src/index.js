@@ -16656,7 +16656,7 @@ var YjsClientDO = class extends DurableObject {
 };
 var originalFetch = worker_default.fetch;
 var JSON_HEADERS2 = { "content-type": "application/json", "cache-control": "no-store" };
-var PULL_CRON = "* * * * *";
+var PULL_CRON = "0 * * * *";
 var TASK_RECOVERY_CRON = "*/15 * * * *";
 var BUDGET_AUDIT_CRON = "55 23 * * *";
 var CIRCULATION_AUDIT_CRON = "30 22 * * *";
@@ -17823,7 +17823,7 @@ async function cleanupVaultPullHistory(env) {
 }
 __name(cleanupVaultPullHistory, "cleanupVaultPullHistory");
 function summarizeVaultPull(result, error, source) {
-  const summary = { recordedAt: (/* @__PURE__ */ new Date()).toISOString(), ok: false, source: ["scheduled", "post_write", "manual", "read"].includes(source) ? source : "unknown" };
+  const summary = { recordedAt: (/* @__PURE__ */ new Date()).toISOString(), ok: false, source: ["scheduled", "post_write", "manual", "read", "signal"].includes(source) ? source : "unknown" };
   if (error) {
     summary.failure = describeSafeFailure("vault_pull_failed", error);
     return summary;
@@ -17898,6 +17898,62 @@ async function pullFromVault(env, ctx, origin, apply, route = "full") {
 }
 __name(pullFromVault, "pullFromVault");
 __name6(pullFromVault, "pullFromVault");
+var VAULT_SIGNAL_KEY_HEADER = "x-vault-signal-key";
+async function runVaultSignalPull(env, ctx, origin) {
+  let run = null;
+  let result = null;
+  let error = null;
+  try {
+    run = await beginVaultPullRun(env, "signal");
+    result = await pullFromVault(env, ctx, origin, true, "diff");
+  } catch (caught) {
+    error = caught;
+  }
+  await finishVaultPullRun(env, run, result, error);
+  await persistVaultPullDiagnostics(env, summarizeVaultPull(result, error, "signal"));
+  if (result) await updateVaultPullActivity(env, "diff", result);
+  if (error) {
+    console.log(JSON.stringify({ signalPull: { ok: false }, failure: describeSafeFailure("vault_pull_failed", error) }));
+  } else if (result && !result.ok) {
+    console.error(JSON.stringify({ pullFailure: { ok: false, source: "signal", stage: result.stage, errorCode: safeErrorCode(result.error) } }));
+  }
+}
+__name(runVaultSignalPull, "runVaultSignalPull");
+__name6(runVaultSignalPull, "runVaultSignalPull");
+async function handleVaultSignal(request, env, ctx, origin) {
+  const expected = env.VAULT_SIGNAL_KEY;
+  const provided = request.headers.get(VAULT_SIGNAL_KEY_HEADER) || "";
+  if (!expected || !constantTimeEqual(provided, expected)) {
+    return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: JSON_HEADERS2 });
+  }
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return Response.json({ ok: false, error: "invalid_json" }, { status: 400, headers: JSON_HEADERS2 });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return Response.json({ ok: false, error: "invalid_signal" }, { status: 400, headers: JSON_HEADERS2 });
+  }
+  if (body.source !== void 0 && typeof body.source !== "string") {
+    return Response.json({ ok: false, error: "invalid_signal" }, { status: 400, headers: JSON_HEADERS2 });
+  }
+  if (body.paths !== void 0 && (!Array.isArray(body.paths) || body.paths.some((path) => typeof path !== "string"))) {
+    return Response.json({ ok: false, error: "invalid_signal" }, { status: 400, headers: JSON_HEADERS2 });
+  }
+  if (!env.DB || !env.YJS_CLIENT) {
+    return Response.json({ ok: false, error: "pull_unavailable" }, { status: 503, headers: JSON_HEADERS2 });
+  }
+  await writeVaultPullActivity(env, { active: true, emptyStreak: 0 });
+  const gate = await claimScheduledPull(env);
+  if (!gate.claimed) {
+    return Response.json({ ok: true, accepted: true, pull: "cooldown" }, { status: 200, headers: JSON_HEADERS2 });
+  }
+  ctx.waitUntil(runVaultSignalPull(env, ctx, origin));
+  return Response.json({ ok: true, accepted: true, pull: "started" }, { status: 200, headers: JSON_HEADERS2 });
+}
+__name(handleVaultSignal, "handleVaultSignal");
+__name6(handleVaultSignal, "handleVaultSignal");
 var wrapper_default = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -18402,6 +18458,9 @@ var wrapper_default = {
       }
       const pull = await readVaultPullDiagnostics(env);
       return Response.json({ ...status, outbox, pull }, { status: response.status, headers: JSON_HEADERS2 });
+    }
+    if (url.pathname === "/sync/signal" && request.method === "POST") {
+      return handleVaultSignal(request, env, ctx, url.origin);
     }
     if (url.pathname.startsWith("/sync/")) {
       if (!await isAuthorized(request, env)) return Response.json({ error: "unauthorized" }, { status: 401, headers: JSON_HEADERS2 });

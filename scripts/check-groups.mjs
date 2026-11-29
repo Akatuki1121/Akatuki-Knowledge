@@ -17,6 +17,7 @@ export const checks = [
   ["sync-contract", process.execPath, ["scripts/check-sync-contract.mjs"]],
   ["sync-diff-pull", process.execPath, ["scripts/test-sync-diff-pull.mjs"]],
   ["vault-pull-history", process.execPath, ["scripts/test-vault-pull-history.mjs"]],
+  ["sync-vault-signal", process.execPath, ["scripts/test-vault-signal.mjs"]],
   ["yaos-integration-classifier", process.execPath, ["scripts/test_classify_yaos_integration.mjs"]],
   ["sync-identity", process.execPath, ["scripts/test-sync-identity.mjs"]],
   ["sync-archived-rebind-policy", process.execPath, ["scripts/test-archived-rebind-policy.mjs"]],
