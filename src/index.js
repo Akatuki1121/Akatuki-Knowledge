@@ -4843,6 +4843,16 @@ async function syncNotes(request, env) {
     return result.results || [];
   }, "mappingsFor");
   const normalizeLineEndings = /* @__PURE__ */ __name((text) => String(text ?? "").replace(/\r\n|\r|\n/g, "\n"), "normalizeLineEndings");
+  const stripFrontmatterIdLine = /* @__PURE__ */ __name((text) => {
+    const match = String(text ?? "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!match) return null;
+    const lines = match[1].split(/\r?\n/);
+    if (!lines.some((line) => /^id:/.test(line))) return null;
+    const kept = lines.filter((line) => !/^id:/.test(line));
+    const rest = String(text ?? "").slice(match[0].length);
+    if (kept.every((line) => line.trim() === "")) return rest.replace(/^(\r?\n)+/, "");
+    return "---\n" + kept.join("\n") + "\n---" + rest;
+  }, "stripFrontmatterIdLine");
   const contentsMatchObservation = /* @__PURE__ */ __name(async (row, candidateContent, observationHash) => {
     if (!row || !observationHash) return false;
     if (row.content_hash === observationHash) return true;
@@ -5051,6 +5061,9 @@ async function syncNotes(request, env) {
     const content = input.content;
     const contentHash = await sha256(content);
     const legacyId = readUuid(content);
+    let effectiveContent = content;
+    let effectiveContentHash = contentHash;
+    let stripDeliveryOriginal = null;
     if (!fileId) {
       await recordUnidentifiedHold(path, contentHash, "missing_file_id");
       continue;
@@ -5077,9 +5090,24 @@ async function syncNotes(request, env) {
       if (!previous && isValidSyncUuid(legacyId)) {
         const canonical = (await env.DB.prepare("SELECT id, path, sync_uuid FROM notes WHERE sync_uuid = ?").bind(legacyId).all()).results || [];
         const allNotes = canonical.length ? [] : ((await env.DB.prepare("SELECT id, path, sync_uuid, content, deleted_at FROM notes").all()).results || []).filter((note) => readUuid(note.content || "") === legacyId);
-        const reason = canonical.length > 1 ? "duplicate_sync_uuid_conflict" : canonical.length === 1 ? "legacy_frontmatter_identity_candidate" : allNotes.length ? "legacy_frontmatter_identity_mismatch" : "unmapped_legacy_frontmatter_id";
-        await recordReview(fileId, path, contentHash, "needs_review", reason);
-        continue;
+        if (canonical.length || allNotes.length) {
+          const reason = canonical.length > 1 ? "duplicate_sync_uuid_conflict" : canonical.length === 1 ? "legacy_frontmatter_identity_candidate" : "legacy_frontmatter_identity_mismatch";
+          await recordReview(fileId, path, contentHash, "needs_review", reason);
+          continue;
+        }
+        const idOwner = await env.DB.prepare("SELECT id FROM notes WHERE id = ?").bind(legacyId).first();
+        if (idOwner) {
+          await recordReview(fileId, path, contentHash, "needs_review", "unmapped_legacy_frontmatter_id");
+          continue;
+        }
+        const stripped = stripFrontmatterIdLine(content);
+        if (stripped === null) {
+          await recordReview(fileId, path, contentHash, "needs_review", "unmapped_legacy_frontmatter_id");
+          continue;
+        }
+        effectiveContent = stripped;
+        effectiveContentHash = await sha256(stripped);
+        stripDeliveryOriginal = content;
       }
     }
     const occupied = await env.DB.prepare("SELECT id, path, sync_uuid, deleted_at FROM notes WHERE path = ?").bind(path).first();
@@ -5094,17 +5122,33 @@ async function syncNotes(request, env) {
       continue;
     }
     const contentDiffers = Boolean(previous) && !await contentsMatchObservation(previous, content, contentHash);
-    if (body.vaultPull === true && previous && !previous.deleted_at && contentDiffers && !isVaultAuthoritativePath(path)) {
+    let stripOnlyDifference = false;
+    if (previous && mapped.length === 1 && contentDiffers && isValidSyncUuid(legacyId)) {
+      const stripped = stripFrontmatterIdLine(content);
+      if (stripped !== null && normalizeLineEndings(stripped) === normalizeLineEndings(previous.content)) stripOnlyDifference = true;
+    }
+    if (body.vaultPull === true && previous && !previous.deleted_at && contentDiffers && !stripOnlyDifference && !isVaultAuthoritativePath(path)) {
       await recordReview(fileId, path, contentHash, "needs_review", "vault_pull_live_content_conflict");
       continue;
     }
-    if (previous && isValidSyncUuid(legacyId) && isValidSyncUuid(previous.sync_uuid) && legacyId !== previous.sync_uuid) {
+    if (previous && !stripOnlyDifference && isValidSyncUuid(legacyId) && isValidSyncUuid(previous.sync_uuid) && legacyId !== previous.sync_uuid) {
       await recordReview(fileId, path, contentHash, "needs_review", "frontmatter_id_conflicts_with_d1_sync_uuid");
       continue;
     }
     if (previous) {
       const pending = await env.DB.prepare("SELECT job_id FROM yaos_sync_jobs WHERE entity_type = 'notes' AND entity_id = ? AND status IN ('pending', 'processing') LIMIT 1").bind(previous.id).first();
       if (pending) {
+        await recordReview(fileId, path, contentHash, "deferred", "outbox_operation_pending");
+        continue;
+      }
+      if (stripOnlyDifference) {
+        const prepared = await prepareSyncJob(env, "notes", previous.id, "upsert", {
+          jobGuard: { checks: [["path", path], ["deleted_at", null]] }
+        }, {
+          row: previous,
+          previousRevisionContent: content
+        });
+        if (prepared) await env.DB.batch(prepared.statements);
         await recordReview(fileId, path, contentHash, "deferred", "outbox_operation_pending");
         continue;
       }
@@ -5193,10 +5237,17 @@ async function syncNotes(request, env) {
           await recordReview(fileId, path, contentHash, "deferred", "incomplete_vault_observation");
           continue;
         }
+        const stripDelivery = stripDeliveryOriginal !== null ? await prepareSyncJob(env, "notes", path, "upsert", {
+          jobGuard: { checks: [["path", path], ["deleted_at", null]] }
+        }, {
+          row: { id: path, path, title, content: effectiveContent, content_hash: effectiveContentHash, deleted_at: null, sync_uuid: syncUuid },
+          previousRevisionContent: stripDeliveryOriginal
+        }) : null;
         await env.DB.batch([
-          env.DB.prepare("INSERT INTO notes (id, path, sync_uuid, title, content, content_hash, source_modified_at, imported_at, updated_at, tags_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(path, path, syncUuid, title, content, contentHash, typeof input.modifiedAt === "string" ? input.modifiedAt.slice(0, 64) : null, now, now, tags),
+          env.DB.prepare("INSERT INTO notes (id, path, sync_uuid, title, content, content_hash, source_modified_at, imported_at, updated_at, tags_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(path, path, syncUuid, title, effectiveContent, effectiveContentHash, typeof input.modifiedAt === "string" ? input.modifiedAt.slice(0, 64) : null, now, now, tags),
           env.DB.prepare("INSERT INTO yaos_file_identity_map (file_id, sync_uuid, note_id, last_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(fileId, syncUuid, path, path, now, now),
-          env.DB.prepare("DELETE FROM yaos_sync_identity_review WHERE file_id = ?").bind(fileId)
+          env.DB.prepare("DELETE FROM yaos_sync_identity_review WHERE file_id = ?").bind(fileId),
+          ...(stripDelivery ? stripDelivery.statements : [])
         ]);
         created++;
         recordAppliedChange(input);
