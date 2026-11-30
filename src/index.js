@@ -18457,7 +18457,13 @@ var wrapper_default = {
         const result = await env.DB.prepare("SELECT status, COUNT(*) AS count FROM yaos_sync_jobs GROUP BY status").all();
         const counts = { pending: 0, processing: 0, sent: 0, dead: 0 };
         for (const row of result.results || []) if (Object.hasOwn(counts, row.status)) counts[row.status] = Number(row.count || 0);
-        outbox = { ok: true, ...counts };
+        const deadResult = await env.DB.prepare("SELECT last_error, COUNT(*) AS count FROM yaos_sync_jobs WHERE status = 'dead' GROUP BY last_error").all();
+        const deadByReason = {};
+        for (const row of deadResult.results || []) {
+          const code = (typeof row.last_error === "string" ? row.last_error.trim().replace(/^Error:\s*/, "").split(/\s+/)[0] : "") || "unknown";
+          deadByReason[code] = (deadByReason[code] || 0) + Number(row.count || 0);
+        }
+        outbox = { ok: true, ...counts, deadByReason };
       } catch {
       }
       const pull = await readVaultPullDiagnostics(env);

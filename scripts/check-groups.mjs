@@ -26,6 +26,7 @@ export const checks = [
   ["sync-telegram-identity", process.execPath, ["scripts/test-sync-telegram-identity.mjs"]],
   ["sync-telegram-rename", process.execPath, ["scripts/test-sync-telegram-rename.mjs"]],
   ["sync-outbox", process.execPath, ["scripts/test-sync-outbox.mjs"]],
+  ["sync-status", process.execPath, ["scripts/test-sync-status.mjs"]],
   ["sync-vault-push", process.execPath, ["scripts/test-sync-vault-push.mjs"]],
   ["sync-vault-push-plugin", process.execPath, ["scripts/test-vault-push-plugin.mjs"]],
   ["sync-note-move-declared-fileid", process.execPath, ["scripts/test-sync-note-move-declared-fileid.mjs"]],
