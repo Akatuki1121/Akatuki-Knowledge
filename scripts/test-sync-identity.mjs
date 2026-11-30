@@ -943,4 +943,73 @@ for (const path of [
   assert.ok(db.notes[0].deleted_at, "the archived note is untouched");
 }
 
-console.log("Sync identity separation tests passed: create, edit/revision, rename, copy/similar-content, delete tombstone, guarded archived restore, exact five-path Obsidian allowlist, live-D1 conflict refusal, live-content and identity-mapping review self-resolution, bounded candidate reconciliation, partial observation, pending operation, tombstone conflict, duplicate UUID, frontmatter conflict, line-ending equivalence, UnityTodo archived-mapping retirement, moved/deleted Vault review retirement, and archived-row orphan review sweep.");
+{
+  // Production shape (item B): a note created at Notes/改善/... was moved to
+  // Notes/履歴/改善/... through the move API, keeping its original path as
+  // its id. A pre-move copy of the file still sits at the old Vault path
+  // under a different fileId with no mapping. Creating a note for it would
+  // reuse the old path as the new note id, which the moved note still
+  // holds, so the file must be classified by that fact instead of failing
+  // creation and being mislabeled a mapping conflict.
+  const oldPath = "Notes/改善/作った直後のノートも移動できるようにする.md";
+  const newPath = "Notes/履歴/改善/作った直後のノートも移動できるようにする.md";
+  const syncUuid = "6ea917bc-953a-464d-842f-81302727eaf9";
+  const currentContent = "# 作った直後のノートも移動できるようにする\n\n移動後の最新本文。\n";
+  const leftoverContent = "# 作った直後のノートも移動できるようにする\n\n移動直前の旧本文。\n";
+  const seed = () => {
+    const db = makeDb([note(oldPath, newPath, currentContent, syncUuid)], [{
+      file_id: "jKt9Ct-s6jKnXph2", sync_uuid: syncUuid, note_id: oldPath, last_path: newPath, created_at: now, updated_at: now
+    }]);
+    return db;
+  };
+  const noRevision = seed();
+  const noRevisionRes = await syncNotes(request(
+    [{ fileId: "Le4-U7z1o7Suf5cE", path: oldPath, content: leftoverContent }],
+    [observation("Le4-U7z1o7Suf5cE", oldPath, leftoverContent)], true, true
+  ), { DB: noRevision });
+  const noRevisionResult = await noRevisionRes.json();
+  assert.equal(noRevisionResult.created, 0, "a leftover at a moved note's previous path is never created");
+  assert.equal(noRevision.notes.length, 1, "no substitute note appears at the previous path");
+  assert.equal(noRevision.notes[0].path, newPath, "the moved note itself is untouched");
+  assert.equal(noRevision.notes[0].content, currentContent);
+  assert.equal(noRevision.mappings.length, 1, "no mapping is registered for the leftover file");
+  assert.equal(noRevision.reviews.length, 1);
+  assert.equal(noRevision.reviews[0].file_id, "Le4-U7z1o7Suf5cE");
+  assert.equal(noRevision.reviews[0].classification, "needs_review");
+  assert.equal(noRevision.reviews[0].reason, "path_id_belongs_to_moved_note", "the review names the id collision instead of a mapping conflict");
+  assert.equal(noRevision.reviews[0].content_hash, hash(leftoverContent));
+
+  const withRevision = seed();
+  withRevision.revisions.push({ note_id: oldPath, path: oldPath, title: "作った直後のノートも移動できるようにする", content: leftoverContent, content_hash: hash(leftoverContent), saved_at: now });
+  const withRevisionRes = await syncNotes(request(
+    [{ fileId: "Le4-U7z1o7Suf5cE", path: oldPath, content: leftoverContent }],
+    [observation("Le4-U7z1o7Suf5cE", oldPath, leftoverContent)], true, true
+  ), { DB: withRevision });
+  const withRevisionResult = await withRevisionRes.json();
+  assert.equal(withRevisionResult.created, 0, "a leftover matching a revision is still not created");
+  assert.equal(withRevision.notes.length, 1);
+  assert.equal(withRevision.mappings.length, 1);
+  assert.equal(withRevision.reviews.length, 1);
+  assert.equal(withRevision.reviews[0].reason, "path_id_belongs_to_moved_note_matching_revision", "a revision match is recorded as evidence the leftover is the moved note's old copy");
+  assert.equal(withRevision.reviews[0].content_hash, hash(leftoverContent), "the review row carries the observed hash that matches the revision");
+  assert.ok(withRevision.revisions.some((revision) => revision.note_id === oldPath && revision.content_hash === withRevision.reviews[0].content_hash),
+    "the recorded hash resolves to a revision of the moved note");
+}
+
+{
+  // Regression pin for the branch above: a genuinely new Vault file whose
+  // path is not held as another note's id still auto-creates as before.
+  const path = "Notes/Inbox/brand-new-direct-file.md";
+  const content = "# Brand new\n\nWritten directly in the Vault.\n";
+  const db = makeDb();
+  const res = await syncNotes(request([{ fileId: "file-brand-new", path, content }], [observation("file-brand-new", path, content)]), { DB: db });
+  const result = await res.json();
+  assert.equal(result.created, 1, "a new file with no id collision is still created");
+  assert.equal(db.notes.length, 1);
+  assert.equal(db.notes[0].id, path);
+  assert.equal(db.mappings.length, 1);
+  assert.equal(db.mappings[0].note_id, path);
+  assert.equal(db.reviews.length, 0, "no review is recorded for a clean creation");
+}
+
+console.log("Sync identity separation tests passed: create, edit/revision, rename, copy/similar-content, delete tombstone, guarded archived restore, exact five-path Obsidian allowlist, live-D1 conflict refusal, live-content and identity-mapping review self-resolution, bounded candidate reconciliation, partial observation, pending operation, tombstone conflict, duplicate UUID, frontmatter conflict, line-ending equivalence, UnityTodo archived-mapping retirement, moved/deleted Vault review retirement, archived-row orphan review sweep, and moved-note previous-path leftover classification.");
