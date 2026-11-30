@@ -20,7 +20,7 @@ MIGRATIONS = [
     Path("migrations/0020_vault_organization_records.sql"),
     Path("migrations/0021_vault_pull_runs.sql"),
     Path("migrations/0022_circulation_audit.sql"),
-    Path("migrations/pending/0023_yaos_sync_unidentified_holds.sql"),
+    Path("migrations/0023_yaos_sync_unidentified_holds.sql"),
 ]
 CALL_RE = re.compile(
     r"\.(?:prepare|exec|batch)\s*\(\s*(?:"
