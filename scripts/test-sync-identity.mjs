@@ -1012,4 +1012,135 @@ for (const path of [
   assert.equal(db.reviews.length, 0, "no review is recorded for a clean creation");
 }
 
-console.log("Sync identity separation tests passed: create, edit/revision, rename, copy/similar-content, delete tombstone, guarded archived restore, exact five-path Obsidian allowlist, live-D1 conflict refusal, live-content and identity-mapping review self-resolution, bounded candidate reconciliation, partial observation, pending operation, tombstone conflict, duplicate UUID, frontmatter conflict, line-ending equivalence, UnityTodo archived-mapping retirement, moved/deleted Vault review retirement, archived-row orphan review sweep, and moved-note previous-path leftover classification.");
+{
+  // Item B general form (owner decision 2026-11-30): a brand-new Vault file
+  // whose frontmatter id matches nothing anywhere — no note's sync_uuid, no
+  // note ID, no other note's body — is registered instead of reviewed. The
+  // note is created from the body with the id line removed, the frontmatter
+  // id is never adopted as the sync_uuid, and one delivery job carrying the
+  // stripped body (with the observed original as expectedPreviousContent) is
+  // folded into the creation batch so the Vault file loses its id line under
+  // the usual expected-content guard.
+  const harmlessId = "123e4567-e89b-42d3-a456-4266141740ff";
+  const original = `---\nid: ${harmlessId}\ntitle: Strip me\n---\n# Strip me\n\nbody\n`;
+  const stripped = `---\ntitle: Strip me\n---\n# Strip me\n\nbody\n`;
+  const db = makeDb();
+  const res = await syncNotes(request([{ fileId: "file-strip", path: "Notes/strip.md", content: original }], [observation("file-strip", "Notes/strip.md", original)], true, true), { DB: db });
+  const result = await res.json();
+  assert.equal(result.created, 1, "a harmless frontmatter id no longer blocks registration");
+  assert.equal(result.needsReview, 0);
+  assert.equal(db.reviews.length, 0, "no identity review is recorded for a harmless frontmatter id");
+  assert.equal(db.notes.length, 1);
+  assert.equal(db.notes[0].content, stripped, "the note is created from the body with the id line removed");
+  assert.equal(db.notes[0].content_hash, hash(stripped));
+  assert.equal(readUuid(db.notes[0].content), null);
+  assert.notEqual(db.notes[0].sync_uuid, harmlessId, "the frontmatter id is never adopted as the sync_uuid");
+  assert.equal(db.mappings.length, 1);
+  assert.equal(db.mappings[0].file_id, "file-strip");
+  assert.equal(db.mappings[0].sync_uuid, db.notes[0].sync_uuid);
+  assert.equal(db.jobs.length, 1, "exactly one strip delivery job is queued");
+  assert.equal(db.jobs[0].entity_id, "Notes/strip.md");
+  assert.equal(db.jobs[0].operation, "upsert");
+  const payload = JSON.parse(db.jobs[0].payload_json);
+  assert.equal(payload.content, stripped, "the delivery payload is the stripped body");
+  assert.equal(payload.expectedPreviousContent, original, "the observed original guards the delivery");
+  assert.equal(payload.contentHash, hash(stripped));
+  assert.equal(payload.syncUuid, db.notes[0].sync_uuid);
+}
+
+{
+  // Same registration when the frontmatter held only the id line: the
+  // emptied frontmatter block is dropped entirely, matching the established
+  // strip rule.
+  const harmlessId = "123e4567-e89b-42d3-a456-4266141740dd";
+  const original = `---\nid: "${harmlessId}"\n---\n\n# Only an id line\n`;
+  const stripped = "# Only an id line\n";
+  const db = makeDb();
+  const res = await syncNotes(request([{ fileId: "file-only-id", path: "Notes/only-id.md", content: original }], [observation("file-only-id", "Notes/only-id.md", original)], true, true), { DB: db });
+  const result = await res.json();
+  assert.equal(result.created, 1);
+  assert.equal(db.notes[0].content, stripped, "a frontmatter block left empty by the removal is dropped");
+  assert.equal(db.jobs.length, 1);
+  const payload = JSON.parse(db.jobs[0].payload_json);
+  assert.equal(payload.content, stripped);
+  assert.equal(payload.expectedPreviousContent, original);
+}
+
+{
+  // The delivery window: after registration the ledger holds the stripped
+  // body while the Vault still holds the original. Re-pulling in that state
+  // must not re-raise a content or frontmatter conflict and must not queue a
+  // second job; the case follows the existing pending-operation handling.
+  // Once the delivery lands, the stripped Vault body reads as unchanged.
+  const harmlessId = "123e4567-e89b-42d3-a456-4266141740bb";
+  const original = `---\nid: ${harmlessId}\n---\n# Window\n\nbody\n`;
+  const stripped = "# Window\n\nbody\n";
+  const db = makeDb();
+  const registered = await syncNotes(request([{ fileId: "file-window", path: "Notes/window.md", content: original }], [observation("file-window", "Notes/window.md", original)], true, true), { DB: db });
+  assert.equal((await registered.json()).created, 1);
+  assert.equal(db.jobs.length, 1);
+
+  for (const vaultPull of [true, false]) {
+    const res = await syncNotes(request([{ fileId: "file-window", path: "Notes/window.md", content: original }], [observation("file-window", "Notes/window.md", original)], true, vaultPull), { DB: db });
+    const result = await res.json();
+    assert.equal(result.needsReview, 0, "no conflict review is re-raised while the strip delivery is pending");
+    assert.equal(db.reviews.filter((r) => r.classification === "needs_review").length, 0);
+    assert.equal(db.reviews.length, 1);
+    assert.equal(db.reviews[0].classification, "deferred");
+    assert.equal(db.reviews[0].reason, "outbox_operation_pending", "the window follows the existing pending-operation handling");
+    assert.equal(db.jobs.length, 1, "the strip job is never duplicated");
+    assert.equal(db.notes[0].content, stripped, "the ledger body is never overwritten with the id-carrying original");
+  }
+
+  db.jobs[0].status = "sent";
+  const delivered = await syncNotes(request([{ fileId: "file-window", path: "Notes/window.md", content: stripped }], [observation("file-window", "Notes/window.md", stripped)], true, true), { DB: db });
+  const deliveredResult = await delivered.json();
+  assert.equal(deliveredResult.unchanged, 1, "after delivery the stripped Vault body matches the ledger");
+  assert.equal(db.notes[0].content, stripped);
+  assert.equal(db.reviews.length, 0, "the pending-operation row clears once the file imports cleanly");
+  assert.equal(db.jobs.length, 1);
+}
+
+{
+  // A frontmatter id that matches another note's sync_uuid is a real
+  // identity claim and stays a review case, exactly as before.
+  const db = makeDb([note("Notes/owner.md", "Notes/owner.md", "# Owner", uuidA)], [{ file_id: "file-owner", sync_uuid: uuidA, note_id: "Notes/owner.md", last_path: "Notes/owner.md", created_at: now, updated_at: now }]);
+  const content = `---\nid: ${uuidA}\n---\n# Copied identity\n`;
+  const res = await syncNotes(request([{ fileId: "file-copy", path: "Notes/copy.md", content }], [observation("file-copy", "Notes/copy.md", content)]), { DB: db });
+  const result = await res.json();
+  assert.equal(result.created, 0, "a frontmatter id matching a sync_uuid is never registered");
+  assert.equal(result.needsReview, 1);
+  assert.equal(db.reviews[0].reason, "legacy_frontmatter_identity_candidate");
+  assert.equal(db.notes.length, 1);
+  assert.equal(db.jobs.length, 0);
+}
+
+{
+  // A frontmatter id that matches another note's ID is likewise left to
+  // review rather than stripped and registered.
+  const ownerId = "123e4567-e89b-42d3-a456-4266141740ee";
+  const db = makeDb([note(ownerId, "Notes/owner.md", "# Owner", uuidA)]);
+  const content = `---\nid: ${ownerId}\n---\n# Claims another note's id\n`;
+  const res = await syncNotes(request([{ fileId: "file-claim", path: "Notes/claim.md", content }], [observation("file-claim", "Notes/claim.md", content)]), { DB: db });
+  const result = await res.json();
+  assert.equal(result.created, 0, "a frontmatter id matching a note ID is never registered");
+  assert.equal(result.needsReview, 1);
+  assert.equal(db.reviews[0].reason, "unmapped_legacy_frontmatter_id");
+  assert.equal(db.notes.length, 1);
+  assert.equal(db.jobs.length, 0);
+}
+
+{
+  // Regression pin: a new file without any frontmatter id keeps the plain
+  // creation path — stored verbatim and no delivery job is queued.
+  const content = "# Plain new file\n\nno frontmatter id\n";
+  const db = makeDb();
+  const res = await syncNotes(request([{ fileId: "file-plain", path: "Notes/plain.md", content }], [observation("file-plain", "Notes/plain.md", content)]), { DB: db });
+  const result = await res.json();
+  assert.equal(result.created, 1);
+  assert.equal(db.notes[0].content, content, "content without a frontmatter id is stored verbatim");
+  assert.equal(db.jobs.length, 0, "no delivery job is queued for an ordinary creation");
+  assert.equal(db.reviews.length, 0);
+}
+
+console.log("Sync identity separation tests passed: create, edit/revision, rename, copy/similar-content, delete tombstone, guarded archived restore, exact five-path Obsidian allowlist, live-D1 conflict refusal, live-content and identity-mapping review self-resolution, bounded candidate reconciliation, partial observation, pending operation, tombstone conflict, duplicate UUID, frontmatter conflict, line-ending equivalence, UnityTodo archived-mapping retirement, moved/deleted Vault review retirement, archived-row orphan review sweep, moved-note previous-path leftover classification, and harmless frontmatter-id strip registration with its delivery window.");
