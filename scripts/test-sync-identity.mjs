@@ -14,7 +14,7 @@ assert.match(identityMigration, /file_id TEXT PRIMARY KEY/);
 assert.match(identityMigration, /sync_uuid TEXT NOT NULL UNIQUE/);
 assert.match(identityMigration, /note_id TEXT NOT NULL UNIQUE/);
 assert.match(identityMigration, /classification IN \('deferred', 'needs_review'\)/);
-const holdsMigration = await readFile(new URL("../migrations/pending/0023_yaos_sync_unidentified_holds.sql", import.meta.url), "utf8");
+const holdsMigration = await readFile(new URL("../migrations/0023_yaos_sync_unidentified_holds.sql", import.meta.url), "utf8");
 assert.match(holdsMigration, /CREATE TABLE IF NOT EXISTS yaos_sync_unidentified_holds/);
 assert.match(holdsMigration, /PRIMARY KEY \(path, content_hash, reason\)/);
 assert.match(holdsMigration, /occurrences INTEGER NOT NULL DEFAULT 1/);
