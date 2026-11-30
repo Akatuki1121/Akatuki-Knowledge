@@ -4813,7 +4813,7 @@ async function syncNotes(request, env) {
   ]);
   const isVaultAuthoritativePath = /* @__PURE__ */ __name((path) => vaultAuthoritativePaths.has(path), "isVaultAuthoritativePath");
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  let created = 0, updated = 0, unchanged = 0, archivedSkipped = 0, deferred = 0, needsReview = 0, identityConflicts = 0, resolvedReviews = 0;
+  let created = 0, updated = 0, unchanged = 0, archivedSkipped = 0, deferred = 0, held = 0, needsReview = 0, identityConflicts = 0, resolvedReviews = 0;
   let reconciledRenames = 0, reconciledConflicts = 0;
   const appliedChanges = [];
   const recordAppliedChange = (input) => {
@@ -4834,6 +4834,10 @@ async function syncNotes(request, env) {
     else needsReview++;
     if (reason.includes("conflict") || reason.includes("duplicate")) identityConflicts++;
   }, "recordReview");
+  const recordUnidentifiedHold = /* @__PURE__ */ __name(async (path, contentHash, reason) => {
+    await env.DB.prepare("INSERT INTO yaos_sync_unidentified_holds (path, content_hash, reason, first_received_at, last_received_at, occurrences) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT(path, content_hash, reason) DO UPDATE SET last_received_at = excluded.last_received_at, occurrences = occurrences + 1").bind(path, contentHash || "", reason, now, now).run();
+    held++;
+  }, "recordUnidentifiedHold");
   const mappingsFor = /* @__PURE__ */ __name(async (fileId, noteId, syncUuid) => {
     const result = await env.DB.prepare("SELECT file_id, sync_uuid, note_id, last_path FROM yaos_file_identity_map WHERE file_id = ? OR note_id = ? OR sync_uuid = ?").bind(fileId || "", noteId || "", syncUuid || "").all();
     return result.results || [];
@@ -5048,7 +5052,7 @@ async function syncNotes(request, env) {
     const contentHash = await sha256(content);
     const legacyId = readUuid(content);
     if (!fileId) {
-      deferred++;
+      await recordUnidentifiedHold(path, contentHash, "missing_file_id");
       continue;
     }
     const observation = observedByFileId.get(fileId);
@@ -5240,7 +5244,7 @@ async function syncNotes(request, env) {
       resolvedReviews += Number(results[0]?.meta?.changes || 0);
     }
   }
-  return json({ ok: true, received: body.notes.length, created, updated, unchanged, reconciledRenames, reconciledConflicts, archivedSkipped, deferred, needsReview, identityConflicts, resolvedReviews, observationComplete, ...(body.vaultPull === true ? { appliedChanges } : {}), note: "D1 notes.sync_uuid is authoritative; identity mappings are persisted in Akatuki Knowledge and note bodies are not used as the identity source." });
+  return json({ ok: true, received: body.notes.length, created, updated, unchanged, reconciledRenames, reconciledConflicts, archivedSkipped, deferred, held, needsReview, identityConflicts, resolvedReviews, observationComplete, ...(body.vaultPull === true ? { appliedChanges } : {}), note: "D1 notes.sync_uuid is authoritative; identity mappings are persisted in Akatuki Knowledge and note bodies are not used as the identity source." });
 }
 __name(syncNotes, "syncNotes");
 __name6(syncNotes, "syncNotes");
