@@ -196,6 +196,72 @@ function refreshHarness({ diagnostics, claim, pull }) {
   assert.ok(failing.calls.persisted[0].error instanceof Error, "the recording carries the failure");
 }
 
+// --- pullAfterWrite ---------------------------------------------------------
+
+function buildPostWriteHelpers(globals) {
+  const parts = [
+    sliceFunction("readPullLastAt"),
+    sliceFunction("claimPullSlot"),
+    sliceFunction("pullAfterWrite")
+  ];
+  const factory = new Function(
+    ...Object.keys(globals),
+    `${parts.join("\n")}\nreturn { pullAfterWrite };`
+  );
+  return factory(...Object.values(globals));
+}
+
+function postWriteHarness(pull) {
+  const calls = { pull: [], runs: [], persisted: [] };
+  const helpers = buildPostWriteHelpers({
+    POST_WRITE_PULL_LAST_KEY: "vault_pull_post_write_last",
+    POST_WRITE_PULL_COOLDOWN_MS: constantValue("POST_WRITE_PULL_COOLDOWN_MS"),
+    __name: (fn) => fn,
+    __name6: (fn) => fn,
+    beginVaultPullRun: async (env, trigger) => {
+      calls.runs.push(trigger);
+      return { id: 1 };
+    },
+    pullFromVault: async (...args) => {
+      calls.pull.push(args);
+      return pull;
+    },
+    summarizeVaultPull: (result, error, source) => ({ result, error, source }),
+    finishVaultPullRun: async () => {},
+    persistVaultPullDiagnostics: async (env, summary) => { calls.persisted.push(summary); },
+    describeSafeFailure: () => ({}),
+    safeErrorCode: () => "test_error"
+  });
+  return { helpers, calls };
+}
+
+{
+  const env = { DB: makeAppMetaDb() };
+  const ctx = {};
+  const { helpers, calls } = postWriteHarness({ ok: true, route: "diff", queued: 2 });
+  const outcome = await helpers.pullAfterWrite(env, ctx, "https://worker.test", 3);
+  assert.equal(outcome.triggered, true, "delivered jobs trigger a post-write pull");
+  assert.equal(calls.pull.length, 1);
+  assert.deepEqual(calls.pull[0].slice(0, 4), [env, ctx, "https://worker.test", true], "the post-write pull applies what it reads");
+  assert.equal(calls.pull[0][4], "diff", "the post-write pull takes the diff route");
+  assert.deepEqual(calls.runs, ["post_write"], "the run is recorded under the post_write trigger");
+  assert.equal(calls.persisted.length, 1);
+  assert.equal(calls.persisted[0].source, "post_write", "the outcome is recorded as a post_write pull");
+
+  const second = await helpers.pullAfterWrite(env, ctx, "https://worker.test", 1);
+  assert.equal(second.triggered, false, "a second post-write pull inside the cooldown does not run");
+  assert.equal(second.reason, "cooldown");
+  assert.equal(calls.pull.length, 1, "the cooldown suppresses the extra pull");
+}
+
+{
+  const env = { DB: makeAppMetaDb() };
+  const { helpers, calls } = postWriteHarness({ ok: true, route: "diff" });
+  const outcome = await helpers.pullAfterWrite(env, {}, "https://worker.test", 0);
+  assert.deepEqual(outcome, { triggered: false, reason: "no_delivered_jobs" }, "no delivered jobs means no post-write pull");
+  assert.equal(calls.pull.length, 0);
+}
+
 // --- update shape probe -----------------------------------------------------
 //
 // The probe functions are sliced from the bundle and driven with a
