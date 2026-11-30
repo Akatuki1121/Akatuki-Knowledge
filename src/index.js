@@ -4562,7 +4562,7 @@ async function pullAfterWrite(env, ctx, origin, sent) {
   let result = null;
   let error = null;
   try {
-    result = await pullFromVault(env, ctx, origin, true);
+    result = await pullFromVault(env, ctx, origin, true, "diff");
   } catch (caught) {
     error = caught;
   }
