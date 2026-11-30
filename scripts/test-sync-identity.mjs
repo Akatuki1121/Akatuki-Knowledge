@@ -14,6 +14,10 @@ assert.match(identityMigration, /file_id TEXT PRIMARY KEY/);
 assert.match(identityMigration, /sync_uuid TEXT NOT NULL UNIQUE/);
 assert.match(identityMigration, /note_id TEXT NOT NULL UNIQUE/);
 assert.match(identityMigration, /classification IN \('deferred', 'needs_review'\)/);
+const holdsMigration = await readFile(new URL("../migrations/pending/0023_yaos_sync_unidentified_holds.sql", import.meta.url), "utf8");
+assert.match(holdsMigration, /CREATE TABLE IF NOT EXISTS yaos_sync_unidentified_holds/);
+assert.match(holdsMigration, /PRIMARY KEY \(path, content_hash, reason\)/);
+assert.match(holdsMigration, /occurrences INTEGER NOT NULL DEFAULT 1/);
 
 function readUuid(content) {
   const fm = String(content || "").slice(0, 4000).match(/^---\r?\n([\s\S]*?)\r?\n---/);
@@ -27,10 +31,11 @@ function makeDb(initialNotes = [], initialMappings = []) {
   const notes = structuredClone(initialNotes);
   const mappings = structuredClone(initialMappings);
   const reviews = [];
+  const holds = [];
   const revisions = [];
   const jobs = [];
   const db = {
-    notes, mappings, reviews, revisions, jobs, stats,
+    notes, mappings, reviews, holds, revisions, jobs, stats,
     async batch(statements) {
       stats.batch++;
       const results = [];
@@ -94,6 +99,15 @@ function makeDb(initialNotes = [], initialMappings = []) {
         async run() {
           stats.run++;
           const v = values;
+          if (sql.startsWith("INSERT INTO yaos_sync_unidentified_holds")) {
+            const row = { path: v[0], content_hash: v[1], reason: v[2], first_received_at: v[3], last_received_at: v[4], occurrences: 1 };
+            const existing = holds.find((h) => h.path === row.path && h.content_hash === row.content_hash && h.reason === row.reason);
+            if (existing) {
+              existing.last_received_at = row.last_received_at;
+              existing.occurrences++;
+            } else holds.push(row);
+            return { meta: { changes: 1 } };
+          }
           if (sql.startsWith("INSERT INTO yaos_sync_identity_review")) {
             const row = { file_id: v[0], path: v[1], content_hash: v[2], classification: v[3], reason: v[4], first_seen_at: v[5], last_seen_at: v[6] };
             const existing = reviews.find((r) => r.file_id === row.file_id);
@@ -307,6 +321,31 @@ const observation = (fileId, path, content, deleted = false) => ({
   assert.equal(result.deferred, 1);
   assert.equal(db.notes.length, 0);
   assert.equal(db.reviews[0].classification, "deferred");
+}
+
+{
+  const db = makeDb();
+  const content = "# Sent without a fileId";
+  const res = await syncNotes(request([{ path: "Notes/noid.md", content }], []), { DB: db });
+  const result = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(result.created, 0, "a note without a fileId is not created");
+  assert.equal(result.held, 1, "a note without a fileId is counted as held in the response");
+  assert.equal(result.deferred, 0, "a note without a fileId is no longer folded into deferred");
+  assert.equal(db.notes.length, 0);
+  assert.equal(db.reviews.length, 0, "an unidentified note leaves no identity review row");
+  assert.equal(db.holds.length, 1, "the arrival is recorded as a hold instead of being discarded");
+  assert.equal(db.holds[0].path, "Notes/noid.md");
+  assert.equal(db.holds[0].content_hash, hash(content));
+  assert.equal(db.holds[0].reason, "missing_file_id");
+  assert.equal(db.holds[0].occurrences, 1);
+
+  const res2 = await syncNotes(request([{ path: "Notes/noid.md", content }], []), { DB: db });
+  const result2 = await res2.json();
+  assert.equal(result2.held, 1);
+  assert.equal(db.holds.length, 1, "resending the same unidentified note updates the same hold row");
+  assert.equal(db.holds[0].occurrences, 2, "resending increments the occurrence count");
+  assert.equal(db.notes.length, 0);
 }
 
 {
