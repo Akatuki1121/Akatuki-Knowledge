@@ -5123,6 +5123,12 @@ async function syncNotes(request, env) {
         await recordReview(fileId, path, contentHash, "deferred", "outbox_operation_pending");
         continue;
       }
+      const idOwner = await env.DB.prepare("SELECT id, path, deleted_at FROM notes WHERE id = ?").bind(path).first();
+      if (idOwner && !idOwner.deleted_at && idOwner.path !== path) {
+        const matchingRevision = await env.DB.prepare("SELECT revision_id FROM note_revisions WHERE note_id = ? AND content_hash = ? LIMIT 1").bind(idOwner.id, contentHash).first();
+        await recordReview(fileId, path, contentHash, "needs_review", matchingRevision ? "path_id_belongs_to_moved_note_matching_revision" : "path_id_belongs_to_moved_note");
+        continue;
+      }
     }
     let syncUuid = previous?.sync_uuid;
     if (!isValidSyncUuid(syncUuid)) syncUuid = crypto.randomUUID();
