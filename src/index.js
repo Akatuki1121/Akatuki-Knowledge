@@ -5418,8 +5418,19 @@ async function exportSyncNotes(request, env) {
     return json({ error: "ids must be an array of at most 20 valid note IDs" }, 400);
   }
   const notes = [];
+  const missing = [];
+  const seenNoteIds = new Set();
+  const seenMissing = new Set();
   for (const id2 of body.ids) {
-    const note = await env.DB.prepare(`
+    // Resolve like DELETE (PR #168): the current path first, then the ID.
+    // Export also returns archived notes, so the path lookup does not filter
+    // deleted_at; notes.path is UNIQUE, so it can match at most one row.
+    let note = await env.DB.prepare(`
+      SELECT id, path, title, content, content_hash AS contentHash, updated_at AS updatedAt, knowledge_type AS knowledgeType, knowledge_scope AS knowledgeScope, deleted_at AS archivedAt, 'obsidian' AS source
+        FROM notes WHERE path = ? LIMIT 1
+    `).bind(stableId(id2)).first();
+    if (!note) {
+      note = await env.DB.prepare(`
       SELECT id, path, title, content, content_hash AS contentHash, updated_at AS updatedAt, knowledge_type AS knowledgeType, knowledge_scope AS knowledgeScope, deleted_at AS archivedAt, 'obsidian' AS source
         FROM notes WHERE id = ?
       UNION ALL
@@ -5427,9 +5438,19 @@ async function exportSyncNotes(request, env) {
         FROM telegram_notes WHERE id = ?
       LIMIT 1
     `).bind(id2, id2).first();
-    if (note) notes.push(note);
+    }
+    if (!note) {
+      if (!seenMissing.has(id2)) {
+        seenMissing.add(id2);
+        missing.push(id2);
+      }
+      continue;
+    }
+    if (seenNoteIds.has(note.id)) continue;
+    seenNoteIds.add(note.id);
+    notes.push(note);
   }
-  return json({ notes });
+  return json({ notes, missing });
 }
 __name(exportSyncNotes, "exportSyncNotes");
 __name6(exportSyncNotes, "exportSyncNotes");
