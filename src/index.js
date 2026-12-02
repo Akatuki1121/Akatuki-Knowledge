@@ -5501,8 +5501,31 @@ async function listNotes(url, env) {
   const prefix = (url.searchParams.get("prefix") || "").trim();
   if (prefix.length > MAX_LIST_PREFIX_LENGTH) return json({ error: "prefix_too_long" }, 400);
   const prefixPattern = prefix ? prefix.replace(/[\\%_]/g, (ch) => "\\" + ch) + "%" : null;
-  const { results } = await env.DB.prepare(`SELECT id, path, title, tags_json, '[]' AS ai_tags_json, related_json, summary, knowledge_type, knowledge_scope, source_modified_at, updated_at, ai_allowed, sensitivity, 'obsidian' AS source, review_state FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR path LIKE ? ESCAPE '\\') UNION ALL SELECT id, NULL AS path, title, tags_json, ai_tags_json, related_json, summary, knowledge_type, knowledge_scope, NULL AS source_modified_at, updated_at, ai_allowed, sensitivity, 'telegram' AS source, review_state FROM telegram_notes WHERE deleted_at IS NULL AND ? IS NULL ORDER BY updated_at DESC LIMIT ?`).bind(prefixPattern, prefixPattern, prefixPattern, limit).all();
-  return json({ notes: results.map(publicNote) });
+  // Keyset pagination in the manifest's shape: rows are ordered by
+  // updated_at DESC with id ASC as the tiebreaker, and the cursor carries
+  // the last row's (updated_at, id). A missing or unreadable cursor means
+  // the first page, so a parameterless call behaves exactly as before.
+  let cursorUpdatedAt = null;
+  let cursorId = null;
+  const rawCursor = (url.searchParams.get("cursor") || "").slice(0, 1e3);
+  if (rawCursor) {
+    try {
+      const parsed = JSON.parse(rawCursor);
+      if (Array.isArray(parsed) && typeof parsed[0] === "string" && typeof parsed[1] === "string") {
+        cursorUpdatedAt = parsed[0];
+        cursorId = parsed[1];
+      }
+    } catch {
+    }
+  }
+  const [{ results }, count] = await Promise.all([
+    env.DB.prepare(`SELECT id, path, title, tags_json, '[]' AS ai_tags_json, related_json, summary, knowledge_type, knowledge_scope, source_modified_at, updated_at, ai_allowed, sensitivity, 'obsidian' AS source, review_state FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR path LIKE ? ESCAPE '\\') AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND id > ?)) UNION ALL SELECT id, NULL AS path, title, tags_json, ai_tags_json, related_json, summary, knowledge_type, knowledge_scope, NULL AS source_modified_at, updated_at, ai_allowed, sensitivity, 'telegram' AS source, review_state FROM telegram_notes WHERE deleted_at IS NULL AND ? IS NULL AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND id > ?)) ORDER BY updated_at DESC, id ASC LIMIT ?`).bind(prefixPattern, prefixPattern, cursorUpdatedAt, cursorUpdatedAt, cursorUpdatedAt, cursorId, prefixPattern, cursorUpdatedAt, cursorUpdatedAt, cursorUpdatedAt, cursorId, limit + 1).all(),
+    env.DB.prepare(`SELECT (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR path LIKE ? ESCAPE '\\')) + (SELECT COUNT(*) FROM telegram_notes WHERE deleted_at IS NULL AND ? IS NULL) AS totalCount`).bind(prefixPattern, prefixPattern, prefixPattern).first()
+  ]);
+  const hasMore = results.length > limit;
+  if (hasMore) results.pop();
+  const last = results.at(-1);
+  return json({ notes: results.map(publicNote), totalCount: Number(count?.totalCount || 0), nextCursor: hasMore && last ? JSON.stringify([last.updated_at, last.id]) : null });
 }
 __name(listNotes, "listNotes");
 __name6(listNotes, "listNotes");

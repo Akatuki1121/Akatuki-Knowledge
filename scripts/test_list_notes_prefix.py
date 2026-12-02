@@ -58,7 +58,16 @@ def like_pattern(prefix):
 
 def run_list(db, sql, prefix, limit):
     pattern = like_pattern(prefix)
-    cursor = db.execute(sql, (pattern, pattern, pattern, limit))
+    # Bind order mirrors listNotes: the notes branch takes the prefix
+    # pattern twice and the cursor key (updated_at x3, id) once, the
+    # telegram branch takes the pattern once and the cursor key once, and
+    # the limit comes last. This regression test exercises the no-cursor
+    # behaviour, so the cursor key stays (None, None) = first page.
+    cursor = db.execute(
+        sql,
+        (pattern, pattern, None, None, None, None,
+         pattern, None, None, None, None, limit),
+    )
     columns = [desc[0] for desc in cursor.description]
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
 

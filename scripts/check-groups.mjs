@@ -4,6 +4,7 @@ export const checks = [
   ["sync-module-syntax", process.execPath, ["--check", "src/sync-outbox.mjs"]],
   ["notes-create-contract", process.execPath, ["scripts/check-notes-create-contract.mjs"]],
   ["notes-list-prefix", "python3", ["scripts/test_list_notes_prefix.py"]],
+  ["notes-list-pagination", "python3", ["scripts/test_list_notes_pagination.py"]],
   ["sync-identity-repair-contract", process.execPath, ["scripts/check-identity-map-repair-contract.mjs"]],
   ["sync-note-reconcile-contract", process.execPath, ["scripts/check-vault-note-reconcile-contract.mjs"]],
   ["ai-send-guard-syntax", process.execPath, ["--check", "src/ai-send-guard.mjs"]],
@@ -78,6 +79,6 @@ export function selectChecks(args = []) {
   : args.includes("--agent-only")
     ? checks.filter(([name]) => name.startsWith("agent-") || name.startsWith("background-task-") || name.startsWith("workers-ai-") || name.startsWith("vault-organization-") || name === "budget-self-audit" || name === "budget-self-audit-syntax")
     : args.includes("--core-only")
-      ? checks.filter(([name]) => ["source-syntax", "check-group-coverage", "notes-create-contract", "notes-list-prefix", "ai-send-guard-syntax", "node-tests", "log-sanitize-syntax", "reply-text-syntax", "note-search-text-syntax", "bot-alerts-syntax", "telegram-removal", "log-hygiene", "notion-inbox-transfer", "wrangler-config", "circulation-audit", "circulation-audit-syntax", "vault-pull-history"].includes(name))
+      ? checks.filter(([name]) => ["source-syntax", "check-group-coverage", "notes-create-contract", "notes-list-prefix", "notes-list-pagination", "ai-send-guard-syntax", "node-tests", "log-sanitize-syntax", "reply-text-syntax", "note-search-text-syntax", "bot-alerts-syntax", "telegram-removal", "log-hygiene", "notion-inbox-transfer", "wrangler-config", "circulation-audit", "circulation-audit-syntax", "vault-pull-history"].includes(name))
       : checks;
 }
