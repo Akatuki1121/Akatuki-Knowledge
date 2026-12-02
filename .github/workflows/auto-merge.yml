@@ -45,11 +45,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: gh pr merge --auto --merge "$PR_URL"
 
   own:
     # 作成者とイベント実行者の両方が本人の場合だけ対象にする。
-    # 自己改善エージェントのPRは executor 側でも同じ squash auto-merge を要求する。
+    # 自己改善エージェントのPRは executor 側でも同じ auto-merge（マージコミット）を要求する。
     if: github.event.pull_request.draft == false && github.event.pull_request.user.login == 'Akatuki1121' && github.actor == 'Akatuki1121'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -58,4 +58,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: gh pr merge --auto --merge "$PR_URL"
