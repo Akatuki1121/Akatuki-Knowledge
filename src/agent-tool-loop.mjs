@@ -3,6 +3,7 @@ import {
   validateSavedWebResearchResult,
 } from "./agent-web-research.mjs";
 import { GITHUB_READ_TOOLS, GITHUB_WRITE_PROPOSAL_TOOL, validateGitHubWritePlan } from "./agent-github-tools.mjs";
+import { MAX_PLAN_FILE_OPERATIONS, MAX_PLAN_TOTAL_PAYLOAD_CHARS } from "./agent-improvement-policy.mjs";
 
 export const AGENT_TOOL_LIMITS = Object.freeze({
   // Tool output is bounded by the Workflow checkpoint payload, not by an
@@ -33,8 +34,10 @@ export const AGENT_WEB_RESEARCH_TOOL = Object.freeze({
 // validation in validateGitHubWritePlan (Issue #90). It carries only the fixed reason
 // code and the disclosed schema — never the rejected plan or any model/user content —
 // so the model can correct the plan within the existing model-call budget instead of
-// the task dying on the first proposal.
-export const AGENT_GITHUB_WRITE_PLAN_FEEDBACK = "直前の github_propose_write の計画は、形式検証で却下されました（理由コード: write_plan_shape）。計画は保存も実行もされていません。認証情報や機微情報の問題ではなく、キー構成や値の形式の問題です。引数は repository, summary, operations の3キーちょうどにしてください。operationsは1件以上です。計画全体は500000字以内です。各操作は種類ごとの必須キーちょうどで構成してください: create_branch={type,branch,base_ref} / create_file={type,branch,path,content,message} / update_file={type,branch,path,content,message,sha} / apply_patch={type,branch,path,patch,message,sha} / create_issue={type,title,body} / add_issue_comment={type,number,body} / create_pull_request={type,head,base,title,body,draft}。contentは200000字以内、patchは100000字以内、summaryは500字以内、messageとtitleは200字以内、bodyは10000字以内、shaは40桁の16進数、draftは真偽値です。apply_patchは --- a/<path> と +++ b/<path> ヘッダーを持つ単一ファイルのunified diffにしてください。修正した計画を github_propose_write で再提案してください。";
+// the task dying on the first proposal. The execution-stage caps are interpolated
+// from agent-improvement-policy.mjs so this text cannot drift from the guard that
+// stops oversized plans at execution time.
+export const AGENT_GITHUB_WRITE_PLAN_FEEDBACK = `直前の github_propose_write の計画は、形式検証で却下されました（理由コード: write_plan_shape）。計画は保存も実行もされていません。認証情報や機微情報の問題ではなく、キー構成や値の形式の問題です。引数は repository, summary, operations の3キーちょうどにしてください。operationsは1件以上です。計画全体は500000字以内です。これは提案段の形式検証の上限です。承認された計画を自動実行する段では別の上限があり、ファイル操作（create_file / update_file / apply_patch）は合計${MAX_PLAN_FILE_OPERATIONS}件まで、それらのcontentとpatchの合計は${MAX_PLAN_TOTAL_PAYLOAD_CHARS}字までです。超える計画は実行されずに停止するので、提案の時点で実行段の上限にも収めてください。各操作は種類ごとの必須キーちょうどで構成してください: create_branch={type,branch,base_ref} / create_file={type,branch,path,content,message} / update_file={type,branch,path,content,message,sha} / apply_patch={type,branch,path,patch,message,sha} / create_issue={type,title,body} / add_issue_comment={type,number,body} / create_pull_request={type,head,base,title,body,draft}。contentは200000字以内、patchは100000字以内、summaryは500字以内、messageとtitleは200字以内、bodyは10000字以内、shaは40桁の16進数、draftは真偽値です。apply_patchは --- a/<path> と +++ b/<path> ヘッダーを持つ単一ファイルのunified diffにしてください。修正した計画を github_propose_write で再提案してください。`;
 
 const exactKeys = (value, keys) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;

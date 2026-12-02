@@ -56,9 +56,9 @@ def enqueue(day, task_id):
     params = [
         (task_id, None, "test", "{}", 4, 9_007_199_254_740_991, 9_007_199_254_740_991, now, now, deadline, now, None, None, now, 0),
         (day, now),
-        (day, task_id, day),
-        (task_id, day, day),
-        (now, day, task_id, day),
+        (day, 32, task_id, day, 32, 2700),
+        (task_id, day, day, 32, 2700),
+        (32, now, day, 32, 2700, task_id, day),
         (task_id, day),
         (now, task_id, task_id),
     ]
