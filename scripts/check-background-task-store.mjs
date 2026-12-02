@@ -50,7 +50,9 @@ for (const required of [
   "counted = 2",
   "SET counted = 2",
   "const results = await db.batch(statements)",
-  "workflow_steps_reserved + 32 <= 2700",
+  "export const WORKFLOW_STEP_ADMISSION_BUDGET = 2_700",
+  "export const WORKFLOW_STEPS_RESERVED_PER_TASK = 32",
+  "workflow_steps_reserved + ? <= ?",
   "daily_workflow_budget_exhausted",
 ]) {
   assert.ok(source.includes(required), "Missing background task store contract: " + required);

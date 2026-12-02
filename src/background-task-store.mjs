@@ -1,6 +1,16 @@
 import { decideTaskRetry, TASK_BUDGET_CEILINGS } from "./background-task-policy.mjs";
 import { normalizeImprovementTaskRuntimePayload } from "./task-runtime-config.mjs";
 
+// Cloudflare Workers Free includes 3,000 Workflow steps/day. Admission
+// reserves at most WORKFLOW_STEP_ADMISSION_BUDGET of them, leaving 300
+// steps for other account workloads and variance. Each admitted task
+// reserves WORKFLOW_STEPS_RESERVED_PER_TASK steps; there is no separate
+// task-count cap. This module is the single definition site for both
+// values: budget-self-audit.mjs imports the admission budget from here
+// for its near-limit warning.
+export const WORKFLOW_STEP_ADMISSION_BUDGET = 2_700;
+export const WORKFLOW_STEPS_RESERVED_PER_TASK = 32;
+
 function finiteNumber(value, fallback) {
   return Number.isFinite(value) ? value : fallback;
 }
@@ -193,9 +203,8 @@ export async function enqueueAgentTask(db, input) {
   const taskId = input.taskId.trim();
   const notifyChatId = typeof input.notifyChatId === "string" && input.notifyChatId.trim()
     ? input.notifyChatId.trim() : null;
-  // Cloudflare Workers Free includes 3,000 Workflow steps/day. Reserve at most
-  // 2,700 here, leaving 300 steps for other account workloads and variance.
-  // Each admitted task reserves 32 steps; there is no separate task-count cap.
+  // Reserve this task's Workflow steps against the daily admission budget
+  // (WORKFLOW_STEP_ADMISSION_BUDGET / WORKFLOW_STEPS_RESERVED_PER_TASK).
   const budgetDay = now.slice(0, 10);
 
   // D1 batch is transactional. The reservation ledger's unique task_id makes
@@ -224,16 +233,16 @@ export async function enqueueAgentTask(db, input) {
     `).bind(budgetDay, now),
     db.prepare(`
       INSERT INTO agent_task_budget_reservations (task_id, budget_day, workflow_steps, counted)
-      SELECT task_id, ?, 32, 0
+      SELECT task_id, ?, ?, 0
       FROM agent_tasks
       WHERE task_id = ? AND status IN ('queued', 'waiting') AND budget_reserved = 0
         AND EXISTS (
           SELECT 1 FROM agent_task_daily_budget
           WHERE budget_day = ?
-            AND workflow_steps_reserved + 32 <= 2700
+            AND workflow_steps_reserved + ? <= ?
         )
       ON CONFLICT(task_id) DO NOTHING
-    `).bind(budgetDay, taskId, budgetDay),
+    `).bind(budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, taskId, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET),
     // Claim the reservation only while capacity is available. The intermediate
     // state prevents a retry from incrementing the daily counters twice.
     db.prepare(`
@@ -243,21 +252,21 @@ export async function enqueueAgentTask(db, input) {
         AND EXISTS (
           SELECT 1 FROM agent_task_daily_budget
           WHERE budget_day = ?
-            AND workflow_steps_reserved + 32 <= 2700
+            AND workflow_steps_reserved + ? <= ?
         )
-    `).bind(taskId, budgetDay, budgetDay),
+    `).bind(taskId, budgetDay, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET),
     db.prepare(`
       UPDATE agent_task_daily_budget
       SET tasks_reserved = tasks_reserved + 1,
-          workflow_steps_reserved = workflow_steps_reserved + 32,
+          workflow_steps_reserved = workflow_steps_reserved + ?,
           updated_at = ?
       WHERE budget_day = ?
-        AND workflow_steps_reserved + 32 <= 2700
+        AND workflow_steps_reserved + ? <= ?
         AND EXISTS (
           SELECT 1 FROM agent_task_budget_reservations
           WHERE task_id = ? AND budget_day = ? AND counted = 1
         )
-    `).bind(now, budgetDay, taskId, budgetDay),
+    `).bind(WORKFLOW_STEPS_RESERVED_PER_TASK, now, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET, taskId, budgetDay),
     db.prepare(`
       UPDATE agent_task_budget_reservations
       SET counted = 2
@@ -385,7 +394,7 @@ export async function reserveQueuedAgentTaskBudget(db, input = {}) {
       .bind(budgetDay).first();
     if (!budget) return { reserved: 0, available: 0, reason: "budget_row_unavailable" };
 
-    const available = Math.max(0, Math.floor((2_700 - Number(budget.workflow_steps_reserved || 0)) / 32));
+    const available = Math.max(0, Math.floor((WORKFLOW_STEP_ADMISSION_BUDGET - Number(budget.workflow_steps_reserved || 0)) / WORKFLOW_STEPS_RESERVED_PER_TASK));
     if (available === 0) {
       await db.prepare(`
         UPDATE agent_tasks
@@ -411,34 +420,34 @@ export async function reserveQueuedAgentTaskBudget(db, input = {}) {
       const results = await db.batch([
         db.prepare(`
           INSERT INTO agent_task_budget_reservations (task_id, budget_day, workflow_steps, counted)
-          SELECT task_id, ?, 32, 0 FROM agent_tasks
+          SELECT task_id, ?, ?, 0 FROM agent_tasks
           WHERE task_id = ? AND status IN ('queued', 'waiting') AND budget_reserved = 0
           ON CONFLICT(task_id) DO UPDATE SET
-            budget_day = excluded.budget_day, workflow_steps = 32, counted = 0
+            budget_day = excluded.budget_day, workflow_steps = ?, counted = 0
           WHERE agent_task_budget_reservations.counted = 0
-        `).bind(budgetDay, taskId),
+        `).bind(budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, taskId, WORKFLOW_STEPS_RESERVED_PER_TASK),
         db.prepare(`
           UPDATE agent_task_budget_reservations
           SET counted = 1
           WHERE task_id = ? AND budget_day = ? AND counted = 0
             AND EXISTS (
               SELECT 1 FROM agent_task_daily_budget
-              WHERE budget_day = ? AND workflow_steps_reserved + 32 <= 2700
+              WHERE budget_day = ? AND workflow_steps_reserved + ? <= ?
             )
-        `).bind(taskId, budgetDay, budgetDay),
+        `).bind(taskId, budgetDay, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET),
         db.prepare(`
           UPDATE agent_task_daily_budget
           SET tasks_reserved = tasks_reserved + 1,
-              workflow_steps_reserved = workflow_steps_reserved + 32,
+              workflow_steps_reserved = workflow_steps_reserved + ?,
               updated_at = ?
-          WHERE budget_day = ? AND workflow_steps_reserved + 32 <= 2700
+          WHERE budget_day = ? AND workflow_steps_reserved + ? <= ?
             AND EXISTS (
               SELECT 1 FROM agent_task_budget_reservations r
               JOIN agent_tasks t ON t.task_id = r.task_id
               WHERE r.task_id = ? AND r.budget_day = ? AND r.counted = 1
                 AND t.status IN ('queued', 'waiting') AND t.budget_reserved = 0
             )
-        `).bind(now, budgetDay, taskId, budgetDay),
+        `).bind(WORKFLOW_STEPS_RESERVED_PER_TASK, now, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET, taskId, budgetDay),
       ]);
       if (Number(results?.[2]?.meta?.changes || 0) !== 1) {
         await db.prepare("UPDATE agent_task_budget_reservations SET counted = 0 WHERE task_id = ? AND budget_day = ? AND counted = 1")
@@ -465,10 +474,10 @@ export async function reserveQueuedAgentTaskBudget(db, input = {}) {
           db.prepare(`
             UPDATE agent_task_daily_budget
             SET tasks_reserved = MAX(0, tasks_reserved - 1),
-                workflow_steps_reserved = MAX(0, workflow_steps_reserved - 32),
+                workflow_steps_reserved = MAX(0, workflow_steps_reserved - ?),
                 updated_at = ?
             WHERE budget_day = ?
-          `).bind(now, budgetDay),
+          `).bind(WORKFLOW_STEPS_RESERVED_PER_TASK, now, budgetDay),
           db.prepare("UPDATE agent_task_budget_reservations SET counted = 0 WHERE task_id = ? AND budget_day = ?")
             .bind(taskId, budgetDay),
         ]);
@@ -477,7 +486,7 @@ export async function reserveQueuedAgentTaskBudget(db, input = {}) {
 
     const remaining = (await db.prepare("SELECT tasks_reserved, workflow_steps_reserved FROM agent_task_daily_budget WHERE budget_day = ?")
       .bind(budgetDay).first()) || {};
-    const left = Math.max(0, Math.floor((2_700 - Number(remaining.workflow_steps_reserved || 0)) / 32));
+    const left = Math.max(0, Math.floor((WORKFLOW_STEP_ADMISSION_BUDGET - Number(remaining.workflow_steps_reserved || 0)) / WORKFLOW_STEPS_RESERVED_PER_TASK));
     if (left === 0) {
       await db.prepare(`
         UPDATE agent_tasks

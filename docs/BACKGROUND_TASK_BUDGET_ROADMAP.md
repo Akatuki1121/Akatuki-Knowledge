@@ -118,7 +118,7 @@ D1 rows read/write、Workers requests、DO requests/GB-s、Workflow executions�
 - 改善Inboxはupdated_at/idのkeyset cursorで30ノートずつ走査する。30件を超えるバックログも次回以降に巡回し、先頭30件だけを繰り返すstarvationを防ぐ。
 - Workflow日次予約2,700 stepsを使い切った場合、新しいタスクをfailedにせずqueuedとして保存する。next_attempt_atを翌UTC日00:01にし、deadlineも延長する。15分ごとのrecovery Cronが翌日の空き枠を予約してWorkflowを起動する。既存のdaily_workflow_budget_exhausted terminal rowも再キューできる。
 - Workers AIのmodel call count・tool call countにアプリ独自の上限を置かない。モデルcontext window、Cloudflare Workflow/D1の実クォータ、重複tool call検出、payloadサイズは実行環境と安全性の制約として残す。
-- 大きな既存ファイルを編集できるよう、github_read_fileはstart_line/end_lineによる行範囲読み取りをサポートする。apply_patchはblob SHAを照合した後にunified diffを適用し、巨大なsrc/index.jsを全量再生成しない。計画全体は最大500,000文字、1ファイル本文200,000文字、差分100,000文字。操作件数の固定上限は設けない。
+- 大きな既存ファイルを編集できるよう、github_read_fileはstart_line/end_lineによる行範囲読み取りをサポートする。apply_patchはblob SHAを照合した後にunified diffを適用し、巨大なsrc/index.jsを全量再生成しない。計画全体は最大500,000文字、1ファイル本文200,000文字、差分100,000文字。操作件数の固定上限は設けない(いずれも提案段の形式検証の上限)。自動実行段では別に、ファイル操作5件まで・ペイロード合計60,000字までの上限がある(src/agent-improvement-policy.mjs の MAX_PLAN_FILE_OPERATIONS / MAX_PLAN_TOTAL_PAYLOAD_CHARS)。
 - .github/workflows/auto-merge.ymlはPurgeと同じpull_request_target + gh pr merge --auto --squash方式。Dependabotの既知semver更新と、作成者/イベント実行者がともにAkatuki1121である非Draft PRだけを対象にする。自己改善PRはexecutor側でもGraphQL auto-mergeを要求し、GitHub必須チェックとBranch Protectionを迂回しない。
 - 自己改善エージェントが変更できるのはsrc、scripts、tests、docs、schema-snapshots、migrations/pending、および明示許可したroot config。既存のauto-merge.yml/check.yml/deploy.ymlは保護し、新規workflowもread-only権限以外は禁止する。
 - 本番D1 migration 0016〜0018の適用・照合とWorker deployは別途オーナー承認が必要。pending migrationが残る間はDeploy workflowが本番deployを停止する。Workflow予約コードと本番D1の2000-step CHECK制約不一致は、0017適用まで残る既知の制約。

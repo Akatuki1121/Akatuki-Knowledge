@@ -1,5 +1,9 @@
 import { WORKERS_AI_MAX_OUTPUT_TOKENS } from "./task-runtime-config.mjs";
 
+// Cloudflare Workers AI Free allocation per UTC day. This is the single
+// definition site: budget-self-audit.mjs imports it for its near-limit
+// warning. The ledger in this module is telemetry only and never gates
+// admission on this value; Cloudflare enforces the allocation itself.
 export const WORKERS_AI_FREE_DAILY_NEURONS = 10_000;
 
 const MODEL_NEURON_RATES = Object.freeze({

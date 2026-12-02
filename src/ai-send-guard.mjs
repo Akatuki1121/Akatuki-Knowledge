@@ -15,7 +15,10 @@
 // 'blocked_credentials' を付ける経路 (inspectWholeContent とその呼び出し)
 // と、消費側が消滅していた Telegram 履歴向けの関数群 (selectSafeParagraphs /
 // planTelegramHistory / selectAiSafeHistory) を削除した。このモジュールに
-// 残るのは、プロンプト等の送信直前に使う inspectAndRedact だけである。
+// 残るのは、プロンプト等の送信直前に使う inspectAndRedact と、履歴互換の
+// ために残す機微カテゴリ定義 (SENSITIVE_CATEGORIES) と hasSensitiveCategory
+// である。後者は各送信境界から今も呼ばれるが、カテゴリが findings に
+// 含まれないため発火しない (直後のコメントも参照)。
 
 // 機微カテゴリの定義（履歴互換のため残す）。現在の inspectAndRedact は
 // カテゴリを findings に出さないため、hasSensitiveCategory は実入力では

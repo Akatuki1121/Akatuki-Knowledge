@@ -53,7 +53,7 @@ D1、Workers requests、Durable Objects、Workflows executionなどもCloudflare
 - ルート設定: wrangler.toml、package.json、package-lock.json、README.md（既存ファイルの更新のみ）。
 - GitHub Actions workflow: 新規workflowファイルの作成のみ。危険なtrigger・write権限・secrets参照を含むworkflowは禁止。
 - 保護対象: .github/workflows/auto-merge.yml、check.yml、deploy.yml。これらの変更・置換は禁止。
-- GitHub操作: branch作成、ファイル作成・更新・unified diff適用、PR作成。github_read_fileは行範囲を指定して大きなファイルを段階的に読める。apply_patchは現在のblob SHAを検証してから既存ファイルに差分を適用する。計画の操作件数に固定上限は設けず、モデルcontext・GitHub API payloadなど実際の制約に従う。
+- GitHub操作: branch作成、ファイル作成・更新・unified diff適用、PR作成。github_read_fileは行範囲を指定して大きなファイルを段階的に読める。apply_patchは現在のblob SHAを検証してから既存ファイルに差分を適用する。計画の提案段では操作件数に固定上限は設けず、モデルcontext・GitHub API payloadなど実際の制約に従う(計画全体は最大500,000文字)。ただし承認済み計画の自動実行段では、ファイル操作5件まで・ペイロード合計60,000字までの上限がvalidateImprovementPlanで効き、超過した計画は実行されない(「自動実行できる計画の大きさの区切り」参照)。
 - 対象外: mainへの直接push、PR mergeの直接実行、release、deploy、本番migration適用、ファイル削除、権限変更、任意の外部サービスへの書き込み。
 
 migrationはmigrations/pending/に追加できるが、本番適用は別途レビュー・承認が必要。pending migrationが存在する間はdeploy workflowが本番デプロイを止める。

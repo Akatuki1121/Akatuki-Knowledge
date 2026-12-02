@@ -1,8 +1,12 @@
 import { MODEL_RESPONSE_SHAPE_INVALID_INPUT_SUFFIXES } from "./background-task-policy.mjs";
+import { WORKFLOW_STEP_ADMISSION_BUDGET } from "./background-task-store.mjs";
+import { WORKERS_AI_FREE_DAILY_NEURONS } from "./workers-ai-budget.mjs";
 
+// The near-limit warnings below compare against the same values the
+// admission gate and the Workers AI ledger use: the admission budget is
+// defined in background-task-store.mjs and the free Neurons allocation in
+// workers-ai-budget.mjs, so the warnings cannot drift from the gates.
 const WORKFLOW_STEP_DAILY_ALLOCATION = 3_000;
-const WORKFLOW_STEP_ADMISSION_BUDGET = 2_700;
-const WORKERS_AI_FREE_DAILY_NEURONS = 10_000;
 const AUDIT_KEY_PREFIX = "budget-audit:";
 const FAILURE_INVENTORY_WINDOW_DAYS = 7;
 const FAILURE_INVENTORY_ROW_LIMIT = 500;

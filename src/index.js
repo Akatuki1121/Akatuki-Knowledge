@@ -193,6 +193,8 @@ function normalizeImprovementTaskRuntimePayload(payload) {
 __name(normalizeImprovementTaskRuntimePayload, "normalizeImprovementTaskRuntimePayload");
 
 // src/background-task-store.mjs
+var WORKFLOW_STEP_ADMISSION_BUDGET = 2700;
+var WORKFLOW_STEPS_RESERVED_PER_TASK = 32;
 function finiteNumber2(value, fallback) {
   return Number.isFinite(value) ? value : fallback;
 }
@@ -419,16 +421,16 @@ async function enqueueAgentTask(db, input) {
     `).bind(budgetDay, now),
     db.prepare(`
       INSERT INTO agent_task_budget_reservations (task_id, budget_day, workflow_steps, counted)
-      SELECT task_id, ?, 32, 0
+      SELECT task_id, ?, ?, 0
       FROM agent_tasks
       WHERE task_id = ? AND status IN ('queued', 'waiting') AND budget_reserved = 0
         AND EXISTS (
           SELECT 1 FROM agent_task_daily_budget
           WHERE budget_day = ?
-            AND workflow_steps_reserved + 32 <= 2700
+            AND workflow_steps_reserved + ? <= ?
         )
       ON CONFLICT(task_id) DO NOTHING
-    `).bind(budgetDay, taskId, budgetDay),
+    `).bind(budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, taskId, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET),
     // Claim the reservation only while capacity is available. The intermediate
     // state prevents a retry from incrementing the daily counters twice.
     db.prepare(`
@@ -438,21 +440,21 @@ async function enqueueAgentTask(db, input) {
         AND EXISTS (
           SELECT 1 FROM agent_task_daily_budget
           WHERE budget_day = ?
-            AND workflow_steps_reserved + 32 <= 2700
+            AND workflow_steps_reserved + ? <= ?
         )
-    `).bind(taskId, budgetDay, budgetDay),
+    `).bind(taskId, budgetDay, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET),
     db.prepare(`
       UPDATE agent_task_daily_budget
       SET tasks_reserved = tasks_reserved + 1,
-          workflow_steps_reserved = workflow_steps_reserved + 32,
+          workflow_steps_reserved = workflow_steps_reserved + ?,
           updated_at = ?
       WHERE budget_day = ?
-        AND workflow_steps_reserved + 32 <= 2700
+        AND workflow_steps_reserved + ? <= ?
         AND EXISTS (
           SELECT 1 FROM agent_task_budget_reservations
           WHERE task_id = ? AND budget_day = ? AND counted = 1
         )
-    `).bind(now, budgetDay, taskId, budgetDay),
+    `).bind(WORKFLOW_STEPS_RESERVED_PER_TASK, now, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET, taskId, budgetDay),
     db.prepare(`
       UPDATE agent_task_budget_reservations
       SET counted = 2
@@ -563,7 +565,7 @@ async function reserveQueuedAgentTaskBudget(db, input = {}) {
     `).bind(now, now, now, deadline, now).run();
     const budget = await db.prepare("SELECT tasks_reserved, workflow_steps_reserved FROM agent_task_daily_budget WHERE budget_day = ?").bind(budgetDay).first();
     if (!budget) return { reserved: 0, available: 0, reason: "budget_row_unavailable" };
-    const available = Math.max(0, Math.floor((2700 - Number(budget.workflow_steps_reserved || 0)) / 32));
+    const available = Math.max(0, Math.floor((WORKFLOW_STEP_ADMISSION_BUDGET - Number(budget.workflow_steps_reserved || 0)) / WORKFLOW_STEPS_RESERVED_PER_TASK));
     if (available === 0) {
       await db.prepare(`
         UPDATE agent_tasks
@@ -587,34 +589,34 @@ async function reserveQueuedAgentTaskBudget(db, input = {}) {
       const results = await db.batch([
         db.prepare(`
           INSERT INTO agent_task_budget_reservations (task_id, budget_day, workflow_steps, counted)
-          SELECT task_id, ?, 32, 0 FROM agent_tasks
+          SELECT task_id, ?, ?, 0 FROM agent_tasks
           WHERE task_id = ? AND status IN ('queued', 'waiting') AND budget_reserved = 0
           ON CONFLICT(task_id) DO UPDATE SET
-            budget_day = excluded.budget_day, workflow_steps = 32, counted = 0
+            budget_day = excluded.budget_day, workflow_steps = ?, counted = 0
           WHERE agent_task_budget_reservations.counted = 0
-        `).bind(budgetDay, taskId),
+        `).bind(budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, taskId, WORKFLOW_STEPS_RESERVED_PER_TASK),
         db.prepare(`
           UPDATE agent_task_budget_reservations
           SET counted = 1
           WHERE task_id = ? AND budget_day = ? AND counted = 0
             AND EXISTS (
               SELECT 1 FROM agent_task_daily_budget
-              WHERE budget_day = ? AND workflow_steps_reserved + 32 <= 2700
+              WHERE budget_day = ? AND workflow_steps_reserved + ? <= ?
             )
-        `).bind(taskId, budgetDay, budgetDay),
+        `).bind(taskId, budgetDay, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET),
         db.prepare(`
           UPDATE agent_task_daily_budget
           SET tasks_reserved = tasks_reserved + 1,
-              workflow_steps_reserved = workflow_steps_reserved + 32,
+              workflow_steps_reserved = workflow_steps_reserved + ?,
               updated_at = ?
-          WHERE budget_day = ? AND workflow_steps_reserved + 32 <= 2700
+          WHERE budget_day = ? AND workflow_steps_reserved + ? <= ?
             AND EXISTS (
               SELECT 1 FROM agent_task_budget_reservations r
               JOIN agent_tasks t ON t.task_id = r.task_id
               WHERE r.task_id = ? AND r.budget_day = ? AND r.counted = 1
                 AND t.status IN ('queued', 'waiting') AND t.budget_reserved = 0
             )
-        `).bind(now, budgetDay, taskId, budgetDay)
+        `).bind(WORKFLOW_STEPS_RESERVED_PER_TASK, now, budgetDay, WORKFLOW_STEPS_RESERVED_PER_TASK, WORKFLOW_STEP_ADMISSION_BUDGET, taskId, budgetDay)
       ]);
       if (Number(results?.[2]?.meta?.changes || 0) !== 1) {
         await db.prepare("UPDATE agent_task_budget_reservations SET counted = 0 WHERE task_id = ? AND budget_day = ? AND counted = 1").bind(taskId, budgetDay).run();
@@ -639,16 +641,16 @@ async function reserveQueuedAgentTaskBudget(db, input = {}) {
           db.prepare(`
             UPDATE agent_task_daily_budget
             SET tasks_reserved = MAX(0, tasks_reserved - 1),
-                workflow_steps_reserved = MAX(0, workflow_steps_reserved - 32),
+                workflow_steps_reserved = MAX(0, workflow_steps_reserved - ?),
                 updated_at = ?
             WHERE budget_day = ?
-          `).bind(now, budgetDay),
+          `).bind(WORKFLOW_STEPS_RESERVED_PER_TASK, now, budgetDay),
           db.prepare("UPDATE agent_task_budget_reservations SET counted = 0 WHERE task_id = ? AND budget_day = ?").bind(taskId, budgetDay)
         ]);
       }
     }
     const remaining = await db.prepare("SELECT tasks_reserved, workflow_steps_reserved FROM agent_task_daily_budget WHERE budget_day = ?").bind(budgetDay).first() || {};
-    const left = Math.max(0, Math.floor((2700 - Number(remaining.workflow_steps_reserved || 0)) / 32));
+    const left = Math.max(0, Math.floor((WORKFLOW_STEP_ADMISSION_BUDGET - Number(remaining.workflow_steps_reserved || 0)) / WORKFLOW_STEPS_RESERVED_PER_TASK));
     if (left === 0) {
       await db.prepare(`
         UPDATE agent_tasks
@@ -1552,7 +1554,7 @@ var AGENT_WEB_RESEARCH_TOOL = Object.freeze({
   sideEffect: "external_read",
   arguments: Object.freeze(["query"])
 });
-var AGENT_GITHUB_WRITE_PLAN_FEEDBACK = "\u76F4\u524D\u306E github_propose_write \u306E\u8A08\u753B\u306F\u3001\u5F62\u5F0F\u691C\u8A3C\u3067\u5374\u4E0B\u3055\u308C\u307E\u3057\u305F\uFF08\u7406\u7531\u30B3\u30FC\u30C9: write_plan_shape\uFF09\u3002\u8A08\u753B\u306F\u4FDD\u5B58\u3082\u5B9F\u884C\u3082\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002\u8A8D\u8A3C\u60C5\u5831\u3084\u6A5F\u5FAE\u60C5\u5831\u306E\u554F\u984C\u3067\u306F\u306A\u304F\u3001\u30AD\u30FC\u69CB\u6210\u3084\u5024\u306E\u5F62\u5F0F\u306E\u554F\u984C\u3067\u3059\u3002\u5F15\u6570\u306F repository, summary, operations \u306E3\u30AD\u30FC\u3061\u3087\u3046\u3069\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002operations\u306F1\u4EF6\u4EE5\u4E0A\u3067\u3059\u3002\u8A08\u753B\u5168\u4F53\u306F500000\u5B57\u4EE5\u5185\u3067\u3059\u3002\u5404\u64CD\u4F5C\u306F\u7A2E\u985E\u3054\u3068\u306E\u5FC5\u9808\u30AD\u30FC\u3061\u3087\u3046\u3069\u3067\u69CB\u6210\u3057\u3066\u304F\u3060\u3055\u3044: create_branch={type,branch,base_ref} / create_file={type,branch,path,content,message} / update_file={type,branch,path,content,message,sha} / apply_patch={type,branch,path,patch,message,sha} / create_issue={type,title,body} / add_issue_comment={type,number,body} / create_pull_request={type,head,base,title,body,draft}\u3002content\u306F200000\u5B57\u4EE5\u5185\u3001patch\u306F100000\u5B57\u4EE5\u5185\u3001summary\u306F500\u5B57\u4EE5\u5185\u3001message\u3068title\u306F200\u5B57\u4EE5\u5185\u3001body\u306F10000\u5B57\u4EE5\u5185\u3001sha\u306F40\u6841\u306E16\u9032\u6570\u3001draft\u306F\u771F\u507D\u5024\u3067\u3059\u3002apply_patch\u306F --- a/<path> \u3068 +++ b/<path> \u30D8\u30C3\u30C0\u30FC\u3092\u6301\u3064\u5358\u4E00\u30D5\u30A1\u30A4\u30EB\u306Eunified diff\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u4FEE\u6B63\u3057\u305F\u8A08\u753B\u3092 github_propose_write \u3067\u518D\u63D0\u6848\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
+var AGENT_GITHUB_WRITE_PLAN_FEEDBACK = "\u76F4\u524D\u306E github_propose_write \u306E\u8A08\u753B\u306F\u3001\u5F62\u5F0F\u691C\u8A3C\u3067\u5374\u4E0B\u3055\u308C\u307E\u3057\u305F\uFF08\u7406\u7531\u30B3\u30FC\u30C9: write_plan_shape\uFF09\u3002\u8A08\u753B\u306F\u4FDD\u5B58\u3082\u5B9F\u884C\u3082\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002\u8A8D\u8A3C\u60C5\u5831\u3084\u6A5F\u5FAE\u60C5\u5831\u306E\u554F\u984C\u3067\u306F\u306A\u304F\u3001\u30AD\u30FC\u69CB\u6210\u3084\u5024\u306E\u5F62\u5F0F\u306E\u554F\u984C\u3067\u3059\u3002\u5F15\u6570\u306F repository, summary, operations \u306E3\u30AD\u30FC\u3061\u3087\u3046\u3069\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002operations\u306F1\u4EF6\u4EE5\u4E0A\u3067\u3059\u3002\u8A08\u753B\u5168\u4F53\u306F500000\u5B57\u4EE5\u5185\u3067\u3059\u3002\u3053\u308C\u306F\u63D0\u6848\u6BB5\u306E\u5F62\u5F0F\u691C\u8A3C\u306E\u4E0A\u9650\u3067\u3059\u3002\u627F\u8A8D\u3055\u308C\u305F\u8A08\u753B\u3092\u81EA\u52D5\u5B9F\u884C\u3059\u308B\u6BB5\u3067\u306F\u5225\u306E\u4E0A\u9650\u304C\u3042\u308A\u3001\u30D5\u30A1\u30A4\u30EB\u64CD\u4F5C\uFF08create_file / update_file / apply_patch\uFF09\u306F\u5408\u8A085\u4EF6\u307E\u3067\u3001\u305D\u308C\u3089\u306Econtent\u3068patch\u306E\u5408\u8A08\u306F60000\u5B57\u307E\u3067\u3067\u3059\u3002\u8D85\u3048\u308B\u8A08\u753B\u306F\u5B9F\u884C\u3055\u308C\u305A\u306B\u505C\u6B62\u3059\u308B\u306E\u3067\u3001\u63D0\u6848\u306E\u6642\u70B9\u3067\u5B9F\u884C\u6BB5\u306E\u4E0A\u9650\u306B\u3082\u53CE\u3081\u3066\u304F\u3060\u3055\u3044\u3002\u5404\u64CD\u4F5C\u306F\u7A2E\u985E\u3054\u3068\u306E\u5FC5\u9808\u30AD\u30FC\u3061\u3087\u3046\u3069\u3067\u69CB\u6210\u3057\u3066\u304F\u3060\u3055\u3044: create_branch={type,branch,base_ref} / create_file={type,branch,path,content,message} / update_file={type,branch,path,content,message,sha} / apply_patch={type,branch,path,patch,message,sha} / create_issue={type,title,body} / add_issue_comment={type,number,body} / create_pull_request={type,head,base,title,body,draft}\u3002content\u306F200000\u5B57\u4EE5\u5185\u3001patch\u306F100000\u5B57\u4EE5\u5185\u3001summary\u306F500\u5B57\u4EE5\u5185\u3001message\u3068title\u306F200\u5B57\u4EE5\u5185\u3001body\u306F10000\u5B57\u4EE5\u5185\u3001sha\u306F40\u6841\u306E16\u9032\u6570\u3001draft\u306F\u771F\u507D\u5024\u3067\u3059\u3002apply_patch\u306F --- a/<path> \u3068 +++ b/<path> \u30D8\u30C3\u30C0\u30FC\u3092\u6301\u3064\u5358\u4E00\u30D5\u30A1\u30A4\u30EB\u306Eunified diff\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u4FEE\u6B63\u3057\u305F\u8A08\u753B\u3092 github_propose_write \u3067\u518D\u63D0\u6848\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
 var exactKeys = /* @__PURE__ */ __name((value, keys2) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const actual = Object.keys(value).sort();
@@ -2469,6 +2471,7 @@ async function retrySyncOutboxJob(env, jobId) {
 __name(retrySyncOutboxJob, "retrySyncOutboxJob");
 
 // src/workers-ai-budget.mjs
+var WORKERS_AI_FREE_DAILY_NEURONS = 1e4;
 var MODEL_NEURON_RATES = Object.freeze({
   "@cf/meta/llama-3.1-8b-instruct": { input: 25608, output: 75147 },
   "@cf/zai-org/glm-4.7-flash": { input: 5500, output: 36400 }
@@ -3657,8 +3660,6 @@ __name(stripImprovementResults, "stripImprovementResults");
 
 // src/budget-self-audit.mjs
 var WORKFLOW_STEP_DAILY_ALLOCATION = 3e3;
-var WORKFLOW_STEP_ADMISSION_BUDGET = 2700;
-var WORKERS_AI_FREE_DAILY_NEURONS = 1e4;
 var AUDIT_KEY_PREFIX = "budget-audit:";
 var FAILURE_INVENTORY_WINDOW_DAYS = 7;
 var FAILURE_INVENTORY_ROW_LIMIT = 500;
