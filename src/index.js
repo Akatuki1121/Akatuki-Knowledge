@@ -4475,6 +4475,7 @@ var worker_default = {
       if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
       try {
         if (request.method === "GET" && url.pathname === "/api/notes") return listNotes(url, env);
+        if (request.method === "GET" && url.pathname === "/api/notes/count") return countNotes(url, env);
         if (request.method === "POST" && url.pathname === "/api/notes") {
           const response = await createNote(request, env);
           if (response.ok) ctx.waitUntil(drainSyncOutboxAfterWrite(env, ctx, url.origin));
@@ -5405,11 +5406,14 @@ async function syncManifest(url, env) {
         FROM telegram_notes WHERE id > ?
       ORDER BY id LIMIT ?
     `).bind(cursor, cursor, limit + 1).all(),
-    env.DB.prepare("SELECT (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM telegram_notes) AS totalCount").first()
+    // The total is computed on the first page only. Walking callers take
+    // it from there; cursor pages answer null instead of rescanning both
+    // tables for a number nobody reads.
+    cursor ? Promise.resolve(null) : env.DB.prepare("SELECT (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM telegram_notes) AS totalCount").first()
   ]);
   const hasMore = results.length > limit;
   if (hasMore) results.pop();
-  return json({ notes: results, nextCursor: hasMore ? results.at(-1)?.id || null : null, totalCount: Number(count?.totalCount || 0) });
+  return json({ notes: results, nextCursor: hasMore ? results.at(-1)?.id || null : null, totalCount: cursor ? null : Number(count?.totalCount || 0) });
 }
 __name(syncManifest, "syncManifest");
 __name6(syncManifest, "syncManifest");
@@ -5497,6 +5501,37 @@ async function createNote(request, env) {
 }
 __name(createNote, "createNote");
 __name6(createNote, "createNote");
+function parseUpdatedRangeBound(value) {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 64 || !/^\d{4}-\d{2}-\d{2}/.test(trimmed) || Number.isNaN(Date.parse(trimmed))) return false;
+  return trimmed;
+}
+__name(parseUpdatedRangeBound, "parseUpdatedRangeBound");
+__name6(parseUpdatedRangeBound, "parseUpdatedRangeBound");
+async function countNotes(url, env) {
+  // Count-only counterpart of listNotes: same live universe (archived
+  // notes excluded, Telegram notes included unless a prefix is given),
+  // but the answer is a single COUNT(*) and no rows change hands.
+  const prefix = (url.searchParams.get("prefix") || "").trim();
+  if (prefix.length > MAX_LIST_PREFIX_LENGTH) return json({ error: "prefix_too_long" }, 400);
+  const prefixPattern = prefix ? prefix.replace(/[\\%_]/g, (ch) => "\\" + ch) + "%" : null;
+  const tag = (url.searchParams.get("tag") || "").trim();
+  if (tag.length > MAX_LIST_PREFIX_LENGTH) return json({ error: "tag_too_long" }, 400);
+  const tagValue = tag || null;
+  const updatedAfter = parseUpdatedRangeBound(url.searchParams.get("updatedAfter"));
+  if (updatedAfter === false) return json({ error: "invalid_updated_after" }, 400);
+  const updatedBefore = parseUpdatedRangeBound(url.searchParams.get("updatedBefore"));
+  if (updatedBefore === false) return json({ error: "invalid_updated_before" }, 400);
+  // The tag test is an exact element match against tags_json. json_valid
+  // guards the json_each expansion so one malformed row cannot fail the
+  // whole count; such a row simply never matches a tag.
+  const row = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR path LIKE ? ESCAPE '\\') AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(tags_json) THEN tags_json ELSE '[]' END) WHERE value = ?)) AND (? IS NULL OR updated_at >= ?) AND (? IS NULL OR updated_at <= ?)) + (SELECT COUNT(*) FROM telegram_notes WHERE deleted_at IS NULL AND ? IS NULL AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(tags_json) THEN tags_json ELSE '[]' END) WHERE value = ?)) AND (? IS NULL OR updated_at >= ?) AND (? IS NULL OR updated_at <= ?)) AS count`).bind(prefixPattern, prefixPattern, tagValue, tagValue, updatedAfter, updatedAfter, updatedBefore, updatedBefore, prefixPattern, tagValue, tagValue, updatedAfter, updatedAfter, updatedBefore, updatedBefore).first();
+  return json({ count: Number(row?.count || 0) });
+}
+__name(countNotes, "countNotes");
+__name6(countNotes, "countNotes");
 async function listNotes(url, env) {
   const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") || 50)));
   const prefix = (url.searchParams.get("prefix") || "").trim();
@@ -5519,14 +5554,19 @@ async function listNotes(url, env) {
     } catch {
     }
   }
+  // The total is computed on the first page only (a missing or unreadable
+  // cursor means the first page). Cursor pages answer null instead of
+  // rescanning both tables; callers that walk the list take the total
+  // from the first page.
+  const isFirstPage = cursorUpdatedAt === null;
   const [{ results }, count] = await Promise.all([
     env.DB.prepare(`SELECT id, path, title, tags_json, '[]' AS ai_tags_json, related_json, summary, knowledge_type, knowledge_scope, source_modified_at, updated_at, ai_allowed, sensitivity, 'obsidian' AS source, review_state FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR path LIKE ? ESCAPE '\\') AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND id > ?)) UNION ALL SELECT id, NULL AS path, title, tags_json, ai_tags_json, related_json, summary, knowledge_type, knowledge_scope, NULL AS source_modified_at, updated_at, ai_allowed, sensitivity, 'telegram' AS source, review_state FROM telegram_notes WHERE deleted_at IS NULL AND ? IS NULL AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND id > ?)) ORDER BY updated_at DESC, id ASC LIMIT ?`).bind(prefixPattern, prefixPattern, cursorUpdatedAt, cursorUpdatedAt, cursorUpdatedAt, cursorId, prefixPattern, cursorUpdatedAt, cursorUpdatedAt, cursorUpdatedAt, cursorId, limit + 1).all(),
-    env.DB.prepare(`SELECT (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR path LIKE ? ESCAPE '\\')) + (SELECT COUNT(*) FROM telegram_notes WHERE deleted_at IS NULL AND ? IS NULL) AS totalCount`).bind(prefixPattern, prefixPattern, prefixPattern).first()
+    isFirstPage ? env.DB.prepare(`SELECT (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR path LIKE ? ESCAPE '\\')) + (SELECT COUNT(*) FROM telegram_notes WHERE deleted_at IS NULL AND ? IS NULL) AS totalCount`).bind(prefixPattern, prefixPattern, prefixPattern).first() : Promise.resolve(null)
   ]);
   const hasMore = results.length > limit;
   if (hasMore) results.pop();
   const last = results.at(-1);
-  return json({ notes: results.map(publicNote), totalCount: Number(count?.totalCount || 0), nextCursor: hasMore && last ? JSON.stringify([last.updated_at, last.id]) : null });
+  return json({ notes: results.map(publicNote), totalCount: isFirstPage ? Number(count?.totalCount || 0) : null, nextCursor: hasMore && last ? JSON.stringify([last.updated_at, last.id]) : null });
 }
 __name(listNotes, "listNotes");
 __name6(listNotes, "listNotes");
