@@ -5,7 +5,9 @@ listNotes used to return only the newest `limit` rows with no total and
 no way to continue, so anything older was indistinguishable from
 nonexistent. It now answers in the manifest's shape: `totalCount` for
 the (prefix-filtered) whole list and a `nextCursor` that walks the rest
-in updated_at DESC, id ASC order until it comes back null.
+in updated_at DESC, id ASC order until it comes back null. The total is
+computed on the first page only; cursor pages answer null instead of
+rescanning both tables for a number walking callers already have.
 
 This test extracts both SQL templates (page and count) from
 src/index.js, runs them against production-shaped fixtures in sqlite,
@@ -58,7 +60,8 @@ def like_pattern(prefix):
 
 def fetch_page(db, page_sql, count_sql, prefix, limit, cursor_key=None):
     """Replay the Worker: limit + 1 rows, drop the extra, cursor from the
-    last kept row; totalCount ignores the cursor."""
+    last kept row. The count query runs on the first page only (no cursor
+    key); cursor pages report totalCount as null."""
     pattern = like_pattern(prefix)
     cu, cid = cursor_key if cursor_key else (None, None)
     cursor = db.execute(
@@ -68,7 +71,9 @@ def fetch_page(db, page_sql, count_sql, prefix, limit, cursor_key=None):
     )
     columns = [desc[0] for desc in cursor.description]
     rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
-    total = db.execute(count_sql, (pattern, pattern, pattern)).fetchone()[0]
+    total = None
+    if cursor_key is None:
+        total = db.execute(count_sql, (pattern, pattern, pattern)).fetchone()[0]
     has_more = len(rows) > limit
     if has_more:
         rows.pop()
@@ -204,8 +209,8 @@ def main():
         fail(f"cursor walk order/coverage mismatch:\n got {ids}\nwant {expected}")
     if len(set(ids)) != len(ids):
         fail("cursor walk returned a row twice")
-    if any(total != total_expected for total in totals):
-        fail(f"totalCount drifted across pages: {totals}")
+    if totals[0] != total_expected or any(total is not None for total in totals[1:]):
+        fail(f"totalCount must be the total on page 1 and null afterwards: {totals}")
     if pages != 3:
         fail(f"28 rows at 10 per page should take 3 pages, took {pages}")
     if "Notes/del.md" in ids:
@@ -219,27 +224,28 @@ def main():
     if [row["id"] for row in rows] != expected or total != total_expected or next_cursor is not None:
         fail("single-page listing should return all rows, the total, and no cursor")
 
-    # A cursor at the very last row yields an empty page and no cursor,
-    # while the total still describes the whole list.
+    # A cursor at the very last row yields an empty page and no cursor;
+    # as a cursor page it reports no total.
     rows, total, next_cursor = fetch_page(
         db, page_sql, count_sql, "", PAGE,
         ("2026-10-01T00:00:00Z", "tg-c"),
     )
-    if rows or next_cursor is not None or total != total_expected:
-        fail("cursor at the last row should return an empty final page")
+    if rows or next_cursor is not None or total is not None:
+        fail("cursor at the last row should return an empty final page with a null total")
 
     # Prefix narrows both the rows and the total, and paginates on its own.
     ids, totals, pages = walk(db, page_sql, count_sql, "Notes/対象/", 1)
     if ids != ["Notes/対象/x1.md", "Notes/対象/x2.md"]:
         fail(f"prefixed walk mismatch: {ids}")
-    if totals != [2, 2] or pages != 2:
+    if totals != [2, None] or pages != 2:
         fail(f"prefixed total/pages mismatch: totals={totals} pages={pages}")
 
     print(
         "PASS: notes list pagination walks all 28 rows exactly once in "
         "updated_at/id order (tie cluster across a page boundary included), "
-        "reports a stable totalCount, ends with a null cursor, and keeps "
-        "prefix filtering consistent between rows and total."
+        "reports the totalCount on the first page only (null on cursor "
+        "pages), ends with a null cursor, and keeps prefix filtering "
+        "consistent between rows and total."
     )
 
 

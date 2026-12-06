@@ -18,7 +18,7 @@ for (const contract of [
   'error: "ambiguous_note_reference"',
   'const id2 = pathMatches.length === 1 ? pathMatches[0].id : reference',
   'SELECT (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM telegram_notes) AS totalCount',
-  'totalCount: Number(count?.totalCount || 0)',
+  'totalCount: cursor ? null : Number(count?.totalCount || 0)',
   'nextCursor: hasMore ? results.at(-1)?.id || null : null',
   'url.pathname.startsWith("/api/notes/") && url.pathname.endsWith("/move")',
   'error: "same_note_path"',
@@ -361,14 +361,15 @@ const manifestDb = { prepare(sql) { let values = []; return {
 }; } };
 const gathered = [];
 let cursor = "";
-let totalCount = 0;
+const pageTotals = [];
 do {
   const page = await manifestBehavior(new URL(`https://worker.test/api/sync/manifest?limit=500&cursor=${encodeURIComponent(cursor)}`), { DB: manifestDb });
   gathered.push(...page.data.notes);
   cursor = page.data.nextCursor || "";
-  totalCount = page.data.totalCount;
+  pageTotals.push(page.data.totalCount);
 } while (cursor);
-assert.equal(totalCount, manifestRows.length, "manifest reports total count");
+assert.equal(pageTotals[0], manifestRows.length, "manifest reports total count on the first page");
+assert.ok(pageTotals.length > 1 && pageTotals.slice(1).every((total) => total === null), "manifest reports a null total count on cursor pages instead of recounting");
 assert.equal(gathered.length, manifestRows.length, "cursor pagination returns every row beyond the page limit");
 assert.equal(new Set(gathered.map(row => row.id)).size, manifestRows.length, "manifest pages contain no duplicate IDs");
 
