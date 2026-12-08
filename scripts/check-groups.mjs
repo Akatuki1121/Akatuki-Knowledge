@@ -30,6 +30,8 @@ export const checks = [
   ["sync-outbox", process.execPath, ["scripts/test-sync-outbox.mjs"]],
   ["sync-status", process.execPath, ["scripts/test-sync-status.mjs"]],
   ["sync-export", process.execPath, ["scripts/test-sync-export.mjs"]],
+  ["sync-correction", process.execPath, ["scripts/test-sync-correction.mjs"]],
+  ["sync-note-tags", process.execPath, ["scripts/test-note-tags.mjs"]],
   ["sync-vault-push", process.execPath, ["scripts/test-sync-vault-push.mjs"]],
   ["sync-vault-push-plugin", process.execPath, ["scripts/test-vault-push-plugin.mjs"]],
   ["sync-note-move-declared-fileid", process.execPath, ["scripts/test-sync-note-move-declared-fileid.mjs"]],

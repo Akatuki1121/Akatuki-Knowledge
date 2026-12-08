@@ -4789,9 +4789,53 @@ function isValidSyncUuid(value) {
 }
 __name(isValidSyncUuid, "isValidSyncUuid");
 __name6(isValidSyncUuid, "isValidSyncUuid");
+function frontmatterTags(content) {
+  // The vault's declared tags live in the YAML frontmatter, in the shapes
+  // Obsidian writes: an inline list (`tags: ["#a", b]`), a block list
+  // (`tags:` followed by `- a` lines), or a single scalar (`tags: a`).
+  // Values may be quoted and may carry the leading "#" Obsidian displays;
+  // both are decoration, and the stored form is the bare tag, matching the
+  // supplied-array normalization in extractTags. Only the leading
+  // frontmatter block is read: a `tags:` line in the body is prose, not a
+  // declaration. (Production check, 2026-12-08: 705 of 1,604 live notes
+  // declare frontmatter tags while their tags_json was "[]", because the
+  // body hashtag scan below cannot see the quoted frontmatter forms.)
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  if (!block) return [];
+  const lines = block[1].split(/\r?\n/);
+  const clean = /* @__PURE__ */ __name((raw) => raw.trim().replace(/^["']|["']$/g, "").trim().replace(/^#/, "").trim(), "clean");
+  const tags = [];
+  for (let i = 0; i < lines.length; i++) {
+    const key = /^tags\s*:\s*(.*)$/.exec(lines[i]);
+    if (!key) continue;
+    const rest = key[1].trim();
+    if (rest.startsWith("[")) {
+      const inner = rest.replace(/^\[/, "").replace(/\]\s*$/, "");
+      for (const part of inner.split(",")) {
+        const tag = clean(part);
+        if (tag) tags.push(tag);
+      }
+    } else if (rest) {
+      const tag = clean(rest);
+      if (tag) tags.push(tag);
+    } else {
+      for (let j = i + 1; j < lines.length; j++) {
+        const item = /^\s*-\s+(.*)$/.exec(lines[j]);
+        if (!item) break;
+        const tag = clean(item[1]);
+        if (tag) tags.push(tag);
+      }
+    }
+    break;
+  }
+  return tags;
+}
+__name(frontmatterTags, "frontmatterTags");
+__name6(frontmatterTags, "frontmatterTags");
 function extractTags(content, supplied) {
   if (Array.isArray(supplied)) return [...new Set(supplied.filter((x) => typeof x === "string").map((x) => x.trim().replace(/^#/, "")).filter(Boolean))].slice(0, 50);
   const found = /* @__PURE__ */ new Set();
+  for (const tag of frontmatterTags(content)) found.add(tag);
   for (const match2 of content.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]{1,60})/gu)) found.add(match2[1]);
   return [...found].slice(0, 50);
 }
@@ -5916,12 +5960,25 @@ async function cleanupMeasurementNotes(env, apply) {
 __name(cleanupMeasurementNotes, "cleanupMeasurementNotes");
 __name6(cleanupMeasurementNotes, "cleanupMeasurementNotes");
 async function correctNote(request, url, env) {
-  const id2 = noteIdFromRoute(url, "correction");
-  if (!id2) return json({ error: "Invalid note route" }, 400);
+  const reference = noteIdFromRoute(url, "correction");
+  if (!reference) return json({ error: "Invalid note route" }, 400);
   const body = await readJson(request);
   if (typeof body.content !== "string" || !body.content.trim() || body.content.length > MAX_NOTE_CHARS) return json({ error: "content must be a non-empty string within the note size limit" }, 400);
-  const table = await locateNote(env, id2);
-  if (!table) return json({ error: "Note not found" }, 404);
+  // Resolve like export (PR #241): the current path first, then the
+  // creation-time ID, so a moved note stays correctable at the path it
+  // lives at now. Everything downstream (the revision row, the update,
+  // the outbox event, the response) uses the real note ID.
+  const pathMatch = await env.DB.prepare("SELECT id FROM notes WHERE path = ? AND deleted_at IS NULL").bind(stableId(reference)).first();
+  let id2;
+  let table;
+  if (pathMatch) {
+    id2 = pathMatch.id;
+    table = "notes";
+  } else {
+    id2 = reference;
+    table = await locateNote(env, id2);
+    if (!table) return json({ error: "Note not found" }, 404);
+  }
   const old = table === "notes" ? await env.DB.prepare("SELECT id, path, title, content, content_hash, sync_uuid, ai_allowed, review_state FROM notes WHERE id = ? AND deleted_at IS NULL").bind(id2).first() : await env.DB.prepare("SELECT id, NULL AS path, title, content, content_hash, ai_allowed, review_state FROM telegram_notes WHERE id = ? AND deleted_at IS NULL").bind(id2).first();
   const contentHash = await sha256(body.content);
   if (old.content_hash === contentHash) return json({ ok: true, unchanged: true, id: id2 });
