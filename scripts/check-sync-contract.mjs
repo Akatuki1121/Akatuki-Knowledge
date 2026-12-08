@@ -212,6 +212,8 @@ function handlerSlice(name, endMarker) {
 const deleteHandler = handlerSlice("deleteNote", '__name(deleteNote, "deleteNote");');
 assert.ok(deleteHandler.indexOf("SELECT id FROM notes WHERE path = ? AND deleted_at IS NULL") < deleteHandler.indexOf("await locateNote(env, reference)"), "delete resolves current path before legacy ID");
 assert.ok(deleteHandler.includes("ambiguous_note_reference"), "ambiguous path/ID references must fail closed");
+const correctionHandler = handlerSlice("correctNote", '__name(correctNote, "correctNote");');
+assert.ok(correctionHandler.indexOf("SELECT id FROM notes WHERE path = ? AND deleted_at IS NULL") < correctionHandler.indexOf("await locateNote(env, id2)"), "correction resolves current path before legacy ID");
 const readHandler = handlerSlice("getNoteByPath", '__name(getNoteByPath, "getNoteByPath");');
 assert.ok(readHandler.includes("FROM notes WHERE path = ? AND deleted_at IS NULL"), "note read is addressed by current path and excludes archived rows");
 assert.ok(readHandler.includes("contentHash") && readHandler.includes("syncUuid") && readHandler.includes("content"), "note read returns body and manifest-style identity metadata");
