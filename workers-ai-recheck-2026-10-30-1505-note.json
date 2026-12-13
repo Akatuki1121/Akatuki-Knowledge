@@ -1,0 +1,26 @@
+{
+  "status": 200,
+  "payload": {
+    "note": {
+      "id": "Notes/改善/修理の手順を共通化する.md",
+      "path": "Notes/改善/修理の手順を共通化する.md",
+      "title": "修理の手順を共通化する",
+      "content": "# 修理の手順を共通化する\n\n## 何が困っているか\n\n同期が詰まるたびに、その種類専用の修理の入口と PR が必要になっている（化石の除去、競合コピーの除去、古い確認待ちの解消など）。安全ではあるが、直すまでの手間と時間が種類の数だけ増える。\n\n## どうなっていてほしいか\n\n修理の流れ（計画を立てる、試しに確認する、前提が崩れたら止める、適用する、結果を確かめる、記録を残す）だけを共通の仕組みにし、修理の中身は種類ごとに残す。新しい種類の詰まりが来ても、流れの部分は作り直さない。\n\n## どうなれば直ったと言えるか\n\n新しい種類の修理を追加するとき、共通の流れを再利用して、中身の部分だけを書けば済む。\n\n（2026-10-30、Workers AI の動作確認のため再実行を依頼します。14時の定期実行では再実行されませんでした。）\n\n<!-- akatuki-improvement-result:4db1ebb2-efe2-4a39-9924-c60687ee9a77 -->\n### 改善エージェント実行結果\n\n```json\n{\"taskId\":\"4db1ebb2-efe2-4a39-9924-c60687ee9a77\",\"status\":\"failed\",\"pullRequestUrl\":null,\"autoMergeEnabled\":false,\"reason\":\"workers_ai_request_failed\",\"error\":\"Error: workers_ai_request_failed\",\"recordedAt\":\"2026-10-29T18:01:16.969Z\"}\n```\n\n",
+      "contentHash": "e5e90ee84f9cb82448c8ddb5e53b7470dabbc3a1aa6e75bffa06644e56498f7d",
+      "syncUuid": "20f10493-b0df-45c3-8aae-4b8605cfbb2e",
+      "sourceModifiedAt": null,
+      "importedAt": "2026-10-29T15:36:36.423Z",
+      "updatedAt": "2026-10-30T05:07:29.102Z",
+      "knowledgeType": "unknown",
+      "knowledgeScope": "project",
+      "archivedAt": null,
+      "tagsJson": "[]",
+      "summary": null,
+      "aiAllowed": true,
+      "sensitivity": "unknown",
+      "reviewState": "ready",
+      "source": "obsidian",
+      "tags": []
+    }
+  }
+}

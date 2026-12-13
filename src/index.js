@@ -50,6 +50,7 @@ var worker_default = {
       if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
       try {
         if (request.method === "GET" && url.pathname === "/api/notes") return listNotes(url, env);
+        if (request.method === "POST" && url.pathname === "/api/notes") { const response = await createNote(request, env); if (response.ok) ctx.waitUntil(drainSyncOutbox(env, 3)); return response; }
         if (request.method === "GET" && url.pathname === "/api/sync/manifest") return syncManifest(url, env);
         if (request.method === "POST" && url.pathname === "/api/sync/export") return exportSyncNotes(request, env);
         if (request.method === "GET" && url.pathname.startsWith("/api/notes/") && url.pathname.endsWith("/related")) return listRelatedNotes(url, env);
@@ -471,6 +472,38 @@ async function correctNote(request, url, env) {
   return json({ ok: true, id: id2, contentHash, reviewState, aiAllowed: Boolean(aiAllowed) });
 }
 __name(correctNote, "correctNote");
+async function createNote(request, env) {
+  const body = await readJson(request);
+  if (typeof body.path !== "string" || !body.path.trim()) return json({ error: "path must be a non-empty string" }, 400);
+  if (typeof body.content !== "string" || !body.content.trim() || body.content.length > MAX_NOTE_CHARS) return json({ error: "content must be a non-empty string within the note size limit" }, 400);
+  const path = stableId(body.path.trim());
+  if (path.startsWith("/") || path.split("/").includes("..") || path.length > 1e3 || !/\.md$/i.test(path)) return json({ error: "path must be a vault-relative .md path" }, 400);
+  const content = body.content;
+  const existing = await env.DB.prepare("SELECT id FROM notes WHERE path = ?").bind(path).first();
+  if (existing) return json({ error: "note already exists", id: path }, 409);
+  const incomingUuid = readUuid(content);
+  const isSyncUuid = isValidSyncUuid(incomingUuid);
+  let syncUuid;
+  if (isSyncUuid) {
+    const collision = await env.DB.prepare("SELECT id FROM notes WHERE sync_uuid = ?").bind(incomingUuid).first();
+    if (collision && collision.id !== path) return json({ error: "sync_uuid already in use", id: collision.id }, 409);
+    syncUuid = incomingUuid;
+  } else {
+    syncUuid = await deterministicUuid("notes:" + path);
+  }
+  const credential = inspectWholeContent(content, env).credentials;
+  const aiAllowed = 0;
+  const sensitivity = credential ? "credentials" : "unknown";
+  const reviewState = credential ? "blocked_credentials" : "ready";
+  const title = titleFrom(path, body.title);
+  const contentHash = await sha256(content);
+  const tags = JSON.stringify(extractTags(content, body.tags));
+  const now = new Date().toISOString();
+  await env.DB.prepare("INSERT INTO notes (id, path, sync_uuid, title, content, content_hash, source_modified_at, imported_at, updated_at, tags_json, ai_allowed, sensitivity, review_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(path, path, syncUuid, title, content, contentHash, null, now, now, tags, aiAllowed, sensitivity, reviewState).run();
+  await enqueueSyncJob(env, "notes", path, "upsert");
+  return json({ ok: true, id: path, path, contentHash, reviewState, aiAllowed: Boolean(aiAllowed) }, 201);
+}
+__name(createNote, "createNote");
 async function askQuestion(request, env) {
   const body = await readJson(request);
   const question = typeof body.question === "string" ? body.question.trim().slice(0, 2e3) : "";

@@ -9,6 +9,7 @@ export const checks = [
   ["note-search-text-syntax", process.execPath, ["--check", "src/note-search-text.mjs"]],
   ["bot-alerts-syntax", process.execPath, ["--check", "src/bot-alerts.mjs"]],
   ["telegram-removal", process.execPath, ["scripts/check-telegram-removal.mjs"]],
+  ["notes-create-contract", process.execPath, ["scripts/check-notes-create-contract.mjs"]],
   ["log-hygiene", process.execPath, ["scripts/check-log-hygiene.mjs"]],
   ["sync-contract", process.execPath, ["scripts/check-sync-contract.mjs"]],
   ["yaos-integration-classifier", process.execPath, ["scripts/test_classify_yaos_integration.mjs"]],
@@ -45,6 +46,6 @@ export function selectChecks(args = []) {
   : args.includes("--agent-only")
     ? checks.filter(([name]) => name.startsWith("agent-") || name.startsWith("background-task-"))
     : args.includes("--core-only")
-      ? checks.filter(([name]) => ["source-syntax", "check-group-coverage", "sync-module-syntax", "ai-send-guard-syntax", "node-tests", "log-sanitize-syntax", "reply-text-syntax", "note-search-text-syntax", "bot-alerts-syntax", "telegram-removal", "background-task-policy-syntax", "log-hygiene", "wrangler-config"].includes(name))
+      ? checks.filter(([name]) => ["source-syntax", "check-group-coverage", "sync-module-syntax", "ai-send-guard-syntax", "node-tests", "log-sanitize-syntax", "reply-text-syntax", "note-search-text-syntax", "bot-alerts-syntax", "telegram-removal", "notes-create-contract", "background-task-policy-syntax", "log-hygiene", "wrangler-config"].includes(name))
       : checks;
 }
